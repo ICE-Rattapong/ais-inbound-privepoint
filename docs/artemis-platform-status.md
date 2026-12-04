@@ -1,0 +1,42 @@
+# Artemis Platform Status
+
+This document records verified platform changes and their evidence. It is a point-in-time record, not a live inventory. Update it after each change and verification; never include secrets or customer data.
+
+## Target
+
+- Project: `ais-inbound-privepoint`
+- Project ID: `01a23606-0474-7350-b9c8-8256a5a3e519`
+- Source requirements: [Point and Privilege SOP](../agents/sop/Point_and_Prive_SOP.md)
+
+## Agent Status
+
+On 2026-12-04, the five agents below were created as incomplete drafts without Arch AI. Points Account was later updated directly through Artemis CLI; its working copy was read back and matched the linked local file. These drafts are not ready for use: the other specialist flows remain placeholders, Points Account implements only an untested UC101 fallback, and the router lacks complete SOP routing and channel-context handling. Do not publish, deploy, or use these drafts for customer interactions.
+
+| SOP agent name | Local ABL draft | Platform agent ID | Active version |
+| --- | --- | --- | --- |
+| `AIS_PnP_Front_Door` | [Front Door](../agents/front-door/abl/workflows/AIS_PnP_Front_Door.agent.abl) | `01a24042-994e-7422-8940-235b8703238d` | None reported |
+| `AIS_PnP_Points_Account` | [Points Account UC101 draft](../agents/points-account/abl/workflows/AIS_PnP_Points_Account.v0.2.0.agent.abl) | `01a24042-9628-7d16-80a0-bcfa265d1ee8` | None reported |
+| `AIS_PnP_Problems` | [Problems](../agents/problems/abl/workflows/AIS_PnP_Problems.agent.abl) | `01a24042-973c-71d2-a06b-8316bbad86b1` | None reported |
+| `AIS_PnP_Rewards_Privileges` | [Rewards and Privileges](../agents/rewards-privileges/abl/workflows/AIS_PnP_Rewards_Privileges.agent.abl) | `01a24042-9844-7c1b-a3ec-d1b9f4ab596e` | None reported |
+| `AIS_Pnp_OTP_Agent` | [OTP](../agents/otp/abl/workflows/AIS_Pnp_OTP_Agent.agent.abl) | `01a24040-e870-7aa8-9250-10f098300773` | None reported |
+
+All five initial files and the Points Account UC101 draft passed the CLI MCP's local syntax validation. The original platform readback reported `warning` for each and `activeVersions: null`; diagnostics included `MODEL_FALLBACK_SELECTED`. No runtime behavior, handoff, or tool integration was tested.
+
+## Dependencies and Blockers
+
+- On 2026-12-04, a later Artemis CLI `tools list` returned 17 imported MCP tools across the four supplied server inventories. Tool names are listed in the SOP; response contracts and required parameter sources are not fully verified.
+- The MCP connection attempt failed: `Device authorization verification URL does not match the connected Studio origin.` Resolve the authentication configuration before using that MCP connection to inspect platform dependencies.
+- The SOP requires existing tools, knowledge bases, and configuration variables to be reused. Their availability and contracts remain unverified. Review the target and obtain explicit approval before importing project tools; do not create new backend tools.
+- The router's parcel-keyword override and channel-field handling are not implemented. Specialist business flows, OTP verification, tools, knowledge access, SMS, and logging are not implemented. Resolve outstanding SOP questions and validate before deployment.
+- A separate local [Front Door candidate](../agents/front-door/abl/workflows/AIS_PnP_Front_Door.v0.2.0.agent.abl) passed CLI MCP ABL diagnostics. It has not been applied to the platform or tested at runtime; input availability, route behavior, channel-field handling and the new-version workflow remain unverified.
+- The [Points Account UC101 draft](../agents/points-account/abl/workflows/AIS_PnP_Points_Account.v0.2.0.agent.abl) uses the user-requested `Knowledge not found` fallback and does not send SMS. Its platform working copy matches the local file; it has not been tested at runtime. Knowledge retrieval, real SMS, activity logging, language detection, and return routing remain unverified or unimplemented. It does not implement the balance lookup or use a test phone number.
+
+## Recorded Changes
+
+- 2026-12-03: Deleted `AIS_Chat_Inbound_Router` and `AIS_Inbound_Supervisor` from the target project at the user's request. Artemis CLI subsequently reported no agents.
+- 2026-12-04: Created the five draft agents listed above through Artemis CLI MCP and verified their source readback. No tools were created or imported, and no agent version was published or deployed as part of this work.
+- 2026-12-04: Updated the Points Account working copy to the UC101 local draft through Artemis CLI and verified source readback. The platform lists a new draft snapshot `draft-1796377535405-83a75244` (`01a24071-e3b0-7a26-adff-82bbd0d4d4c6`); the previous draft snapshot remains. No version was published and no deployment was performed as part of this update.
+
+## Future Change Records
+
+For each agent created or changed on Artemis, record the agent name and ID, immutable version, environment, date, linked source files or exported package, validation and test outcomes, deployment status, and any unresolved issues. Verify the target and obtain explicit approval before applying imports or deployments.

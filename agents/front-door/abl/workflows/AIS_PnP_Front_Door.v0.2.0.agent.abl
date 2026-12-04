@@ -1,0 +1,30 @@
+SUPERVISOR: AIS_PnP_Front_Door
+VERSION: "0.2.0"
+DESCRIPTION: "Local draft. Routing, input availability and channel context require verification; do not deploy."
+GOAL: "Route AIS Points and privileges requests to the appropriate specialist without answering directly."
+
+BEHAVIOR:
+  ROLE: router
+
+INTENTS:
+  human_agent_request: "The customer asks to speak to a person."
+  pnp_problem_request: "The customer reports an AIS Points problem, complaint, or delivery issue, including inability to check points."
+  rewards_privileges_request: "The customer asks about offers, rewards, privileges, programme rules, or points transfer."
+  any_request: "The customer asks about balance, registration, another AIS service, or greets the assistant."
+
+HANDOFF:
+  - TO: AIS_PnP_Problems
+    WHEN: intent.category == "human_agent_request" OR intent.category == "pnp_problem_request" OR (intent.category == "rewards_privileges_request" AND input matches "(?i).*(parcel|deliver|tracking|พัสดุ|จัดส่ง|ตีกลับ|ชำรุด|ยังไม่ได้รับ).*")
+    CONTEXT:
+      history: full
+    EXPECT_RETURN: false
+  - TO: AIS_PnP_Rewards_Privileges
+    WHEN: intent.category == "rewards_privileges_request" AND NOT (input matches "(?i).*(parcel|deliver|tracking|พัสดุ|จัดส่ง|ตีกลับ|ชำรุด|ยังไม่ได้รับ).*")
+    CONTEXT:
+      history: full
+    EXPECT_RETURN: false
+  - TO: AIS_PnP_Points_Account
+    WHEN: intent.category != "human_agent_request" AND intent.category != "pnp_problem_request" AND intent.category != "rewards_privileges_request"
+    CONTEXT:
+      history: full
+    EXPECT_RETURN: false

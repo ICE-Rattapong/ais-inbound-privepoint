@@ -1,0 +1,32 @@
+SUPERVISOR: AIS_PnP_Front_Door
+DESCRIPTION: "Draft only. Routing and channel context are not verified; do not deploy."
+GOAL: "Route AIS Points and privileges requests to the appropriate specialist without answering directly."
+
+BEHAVIOR:
+  ROLE: router
+
+INTENTS:
+  human_agent_request: "The customer asks to speak to a person."
+  pnp_problem_request: "The customer reports an AIS Points problem, complaint, or delivery issue, including inability to check points."
+  rewards_privileges_request: "The customer asks about offers, rewards, privileges, programme rules, or points transfer."
+  any_request: "The customer asks about balance, registration, another AIS service, or greets the assistant."
+
+HANDOFF:
+  - TO: AIS_PnP_Problems
+    WHEN: intent.category == "human_agent_request" OR intent.category == "pnp_problem_request"
+    PRIORITY: 1
+    CONTEXT:
+      history: full
+    EXPECT_RETURN: false
+  - TO: AIS_PnP_Rewards_Privileges
+    WHEN: intent.category == "rewards_privileges_request"
+    PRIORITY: 5
+    CONTEXT:
+      history: full
+    EXPECT_RETURN: false
+  - TO: AIS_PnP_Points_Account
+    WHEN: true
+    PRIORITY: 10
+    CONTEXT:
+      history: full
+    EXPECT_RETURN: false

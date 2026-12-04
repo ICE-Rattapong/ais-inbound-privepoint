@@ -1,7 +1,6 @@
 {
   "servers": {
     "arch-agent-platform": {
-      "type": "stdio",
       "command": "npx",
       "args": ["-y", "@koreai/arch-mcp-tools"],
       "envFile": "${workspaceFolder}/.env"

@@ -1,0 +1,12 @@
+AGENT: AIS_Pnp_OTP_Agent
+DESCRIPTION: "Draft only. OTP verification and tool integration are not implemented."
+GOAL: "Verify the customer's mobile number according to the approved SOP."
+
+FLOW:
+  entry_point: pending_implementation
+  steps:
+    - pending_implementation
+
+  pending_implementation:
+    REASONING: false
+    THEN: COMPLETE

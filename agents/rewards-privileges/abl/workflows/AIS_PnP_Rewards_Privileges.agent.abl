@@ -1,0 +1,12 @@
+AGENT: AIS_PnP_Rewards_Privileges
+DESCRIPTION: "Draft only. Campaign lookup, knowledge and messaging are not implemented."
+GOAL: "Provide AIS Points rewards and privileges information according to the approved SOP."
+
+FLOW:
+  entry_point: pending_implementation
+  steps:
+    - pending_implementation
+
+  pending_implementation:
+    REASONING: false
+    THEN: COMPLETE

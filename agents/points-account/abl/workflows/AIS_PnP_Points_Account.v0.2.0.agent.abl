@@ -1,0 +1,113 @@
+AGENT: AIS_PnP_Points_Account
+VERSION: "0.2.0"
+DESCRIPTION: "UC101 draft with a temporary knowledge fallback; not ready for deployment."
+GOAL: "Handle AIS Points programme information requests according to the UC101 SOP."
+
+EXECUTION:
+  session_idle_timeout: 300000
+
+HANDOFF:
+  - TO: AIS_PnP_Front_Door
+    WHEN: uc101_route_back == true
+    CONTEXT:
+      history: full
+    EXPECT_RETURN: false
+
+FLOW:
+  entry_point: knowledge_unavailable
+  steps:
+    - knowledge_unavailable
+    - choose_prompt_language
+    - ask_more_th
+    - ask_more_en
+    - await_reply
+    - sms_unavailable
+    - offer_more_th
+    - offer_more_en
+    - choose_closing_language
+    - close_th
+    - close_en
+    - route_back
+
+  knowledge_unavailable:
+    REASONING: false
+    SET:
+      uc101_outcome = "no_info_found"
+      uc101_route_back = false
+    RESPOND: "Knowledge not found"
+    THEN: choose_prompt_language
+
+  choose_prompt_language:
+    REASONING: false
+    ON_RESULT:
+      - IF: session.languageDetection.language == "th" OR session.languageDetection.language == "th-TH"
+        THEN: ask_more_th
+      - ELSE:
+        THEN: ask_more_en
+
+  ask_more_th:
+    REASONING: false
+    RESPOND: "มีข้อมูลด้านอื่นให้ดูแลเพิ่มเติมไหมคะ"
+    THEN: await_reply
+
+  ask_more_en:
+    REASONING: false
+    RESPOND: "Is there anything else I can help you with?"
+    THEN: await_reply
+
+  await_reply:
+    REASONING: false
+    ON_INPUT:
+      - IF: input matches "(?i)^[ ,.!?]*(no|no thanks|thanks|thank you|ไม่|ไม่ครับ|ไม่ค่ะ|ไม่มี|ไม่มีครับ|ไม่มีค่ะ|ขอบคุณ|ขอบคุณครับ|ขอบคุณค่ะ)[ ,.!?]*$"
+        THEN: choose_closing_language
+      - IF: input matches "(?i)^[ ,.!?]*(yes|yeah|sure|ใช่|ใช่ครับ|ใช่ค่ะ|มี|มีครับ|มีค่ะ)[ ,.!?]*$"
+        THEN: offer_more_th
+      - IF: input matches "(?i).*(send|text|ส่ง|ขอ).*(sms|เอสเอ็มเอส|ข้อความ).*" AND NOT (input matches "(?i).*(do not|don't|ไม่ต้อง|ไม่ส่ง).*" OR input matches "(?i).*(^|[ ,.!?])no([ ,.!?]|$).*")
+        THEN: sms_unavailable
+      - ELSE:
+        THEN: route_back
+
+  sms_unavailable:
+    REASONING: false
+    SET:
+      uc101_sms_status = "not_sent"
+    RESPOND: "Knowledge not found"
+    THEN: choose_prompt_language
+
+  offer_more_th:
+    REASONING: false
+    ON_RESULT:
+      - IF: session.languageDetection.language == "th" OR session.languageDetection.language == "th-TH"
+        RESPOND: "ยินดีค่ะ ต้องการสอบถามเรื่องใดเพิ่มเติมแจ้งได้เลยนะคะ"
+        THEN: route_back
+      - ELSE:
+        THEN: offer_more_en
+
+  offer_more_en:
+    REASONING: false
+    RESPOND: "Sure, what can I help you with?"
+    THEN: route_back
+
+  choose_closing_language:
+    REASONING: false
+    ON_RESULT:
+      - IF: session.languageDetection.language == "th" OR session.languageDetection.language == "th-TH"
+        THEN: close_th
+      - ELSE:
+        THEN: close_en
+
+  close_th:
+    REASONING: false
+    RESPOND: "ขอบคุณที่ใช้บริการ AIS ค่ะ"
+    THEN: COMPLETE
+
+  close_en:
+    REASONING: false
+    RESPOND: "Thank you for contacting AIS."
+    THEN: COMPLETE
+
+  route_back:
+    REASONING: false
+    SET:
+      uc101_route_back = true
+    THEN: COMPLETE
