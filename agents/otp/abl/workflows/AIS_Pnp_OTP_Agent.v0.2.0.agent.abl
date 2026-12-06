@@ -1,0 +1,54 @@
+AGENT: AIS_Pnp_OTP_Agent
+VERSION: "0.2.0"
+DESCRIPTION: "Temporary diagnostic OTP send agent."
+GOAL: "Send OTP and return the backend send response for debugging."
+LANGUAGE: "th"
+
+TOOLS:
+  gsso_px_pointpriv__sendotpviasmsoremail(sendOneTimePW?: object, X-Client-Id?: string, X-Request-Id?: string) -> object
+
+MEMORY:
+  session:
+    - otp_status
+    - otp_reason
+    - otp_verified_list
+    - otp_mobile
+    - otp_transaction_id
+    - otp_send_code
+    - otp_send_description
+    - otp_send_success
+
+FLOW:
+  entry_point: send_otp
+  steps:
+    - send_otp
+
+  send_otp:
+    REASONING: false
+    SET:
+      otp_msisdn = IF(TO_STRING(otp_mobile) matches "^66[0-9]{11}$", TO_STRING(otp_mobile), REPLACE(TO_STRING(otp_mobile), "^0([0-9]{9})$", "66$1"))
+    CALL: gsso_px_pointpriv__sendotpviasmsoremail
+      WITH:
+        sendOneTimePW: {"SendOneTimePWRequest": {"sendOneTimePW": {"msisdn": otp_msisdn, "emailAddr": "", "otpChannel": "sms", "service": "IVRACC", "accountType": "all", "lifeTimeoutMins": "15", "waitDR": "false", "otpDigit": "4", "refDigit": "4"}}}
+      AS: otpSendResult
+    ON_RESULT:
+      - IF: otpSendResult.sendOneTimePWResponse.isSuccess == "true" OR otpSendResult.sendOneTimePWResponse.code == "2000"
+        SET:
+          otp_status = "OTP sent"
+          otp_reason = "OTP sent"
+          otp_transaction_id = TO_STRING(COALESCE(otpSendResult.sendOneTimePWResponse.transactionID, ""))
+        RESPOND: "OTP response: code={{otpSendResult.sendOneTimePWResponse.code}}, description={{otpSendResult.sendOneTimePWResponse.description}}, isSuccess={{otpSendResult.sendOneTimePWResponse.isSuccess}}, transactionID={{otpSendResult.sendOneTimePWResponse.transactionID}}"
+        THEN: COMPLETE
+      - ELSE:
+        SET:
+          otp_status = "OTP send failed"
+          otp_reason = "OTP send failed"
+          otp_transaction_id = TO_STRING(COALESCE(otpSendResult.sendOneTimePWResponse.transactionID, ""))
+        RESPOND: "OTP response: code={{otpSendResult.sendOneTimePWResponse.code}}, description={{otpSendResult.sendOneTimePWResponse.description}}, isSuccess={{otpSendResult.sendOneTimePWResponse.isSuccess}}, transactionID={{otpSendResult.sendOneTimePWResponse.transactionID}}"
+        THEN: COMPLETE
+    ON_FAILURE:
+      SET:
+        otp_status = "OTP send failed"
+        otp_reason = "OTP send failed"
+      RESPOND: "OTP tool call failed"
+      THEN: COMPLETE

@@ -1,5 +1,5 @@
 SUPERVISOR: AIS_PnP_Front_Door
-VERSION: "0.2.0"
+VERSION: "0.2.1"
 DESCRIPTION: "Local draft. Routing, input availability and channel context require verification; do not deploy."
 GOAL: "Route AIS Points and privileges requests to the appropriate specialist without answering directly."
 
@@ -26,5 +26,10 @@ HANDOFF:
   - TO: AIS_PnP_Points_Account
     WHEN: intent.category != "human_agent_request" AND intent.category != "pnp_problem_request" AND intent.category != "rewards_privileges_request"
     CONTEXT:
+      pass: [verified_msisdn]
       history: full
     EXPECT_RETURN: false
+
+MEMORY:
+  session:
+    - verified_msisdn

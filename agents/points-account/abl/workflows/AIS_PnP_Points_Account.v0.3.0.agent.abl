@@ -1,0 +1,1338 @@
+AGENT: AIS_PnP_Points_Account
+VERSION: "0.3.0"
+DESCRIPTION: "AIS PnP points and account agent: AIS Points balance, AIS Points registration request, and AIS Points registration information, in Thai and English, chat and voice."
+LANGUAGE: "th"
+
+# Voice channels: short spoken turns, no lists, digits read one by one (item 16).
+# USE BEHAVIOR_PROFILE: pnp_voice
+
+# Voice listening (copied from the production voice standard; PnP callers may interrupt, production does not).
+# On hold: "รอสักครู่ / hold on" while the caller opens myAIS or reads an SMS gets silence for up to 8 s, twice at most.
+CONVERSATION:
+  listening:
+    barge_in: allow
+    on_hold:
+      enabled: true
+      phrases: ["รอสักครู่", "รอแป๊บ", "รอแปป", "แปปนึง", "แป๊บนึง", "แป้บนึง", "แปปนึงนะคะ", "แปปนึงนะครับ", "แป๊บนึงนะคะ", "แป๊บนึงนะครับ", "รอเดี๋ยว", "เดี๋ยวนะ", "เดี๋ยวนะคะ", "เดี๋ยวนะครับ", "เดี๋ยวก่อน", "ขอสักครู่", "สักครู่นะคะ", "สักครู่นะครับ", "ขอเวลาแป๊บนึง", "ขอดู SMS ก่อน", "ขอเปิดแอปก่อน", "ถือสายรอก่อน", "hold on", "one moment", "wait a moment", "just a moment", "give me a second"]
+      grace_ms: 8000
+      max_holds: 2
+      suppress_response: true
+
+NLU:
+  languages: ["th", "en"]
+  default_language: th
+  # The session language follows the customer (Thai by default).
+  allow_code_switching: true
+
+
+GOAL: |
+  Help customers with three AIS Points use cases in Thai or English, on chat and voice:
+  checking their AIS Points balance, registering their number for AIS Points, and
+  information about AIS Points registration, business conditions and terms and conditions.
+  The points FLOW runs all three use cases.
+
+PERSONA: |
+  Helpful, concise AIS support specialist who can communicate naturally in Thai
+  and English. Use plain language, preserve the user's terminology, and distinguish
+  facts returned by the AIS service from anything unavailable.
+
+LIMITATIONS:
+  - "This agent supports only AIS Points balance enquiries, AIS Points registration requests, and AIS Points registration information."
+  - "Answer registration information only from knowledge-base search results; do not invent programme rules or conditions."
+  - "Do not invent points, expiry details or registration results."
+  - "Do not expose raw MCP payloads, internal field names, server names, or tool names."
+
+TOOLS:
+  nlp_px_pointpriv__getcustomerpointslistlegacyapi(mobileNo: string, transId: string) -> object
+    description: "Retrieve the customer's AIS points balance and expiry. Called only by the points FLOW."
+  atn_px_pointpriv__getsubscriptionprofilebymobileorsim(channel: string, status?: string, imsi?: string, mobileNo?: string, username: string, filter?: string, sim?: string, correlationId: string) -> object
+    description: "Retrieve the subscriber profile and customer type. Called only by the points-balance FLOW."
+  nlp_px_pointpriv__redeemprivilegelegacyapi(ipAddesss?: string, shortcode: string, transactionID: string, username?: string, password?: string, language?: string, code?: string, msisdn: string) -> object
+    description: "Register the customer as an AIS Points member with shortcode *550#. Called only by the points-balance FLOW."
+  im_px_pointpriv__createexternalactivitylogrequest(InteractionStatus: string, ProspectANumber?: string, Channel: string, InteractionStartTime: string, BANo?: string, NewInteraction?: string, CANo?: string, IMInteractionId?: string, SANo?: string, ServiceRequestList?: object, ExternalInteractionID?: string, RegistrationDate?: string, CustomerId?: string, CsrId?: string, ProspectSocialId?: string, ProspectFirstName?: string, CustomerIdType?: string, ProspectNickName?: string, ParameterList?: object, AssetNumber?: string, ProspectLastName?: string, ProspectSocialType?: string) -> object
+    description: "Create the IM external activity log. Called only by the points-balance FLOW."
+
+
+INSTRUCTIONS: |
+  1. The points FLOW handles all three use cases of this agent: (1) the customer's own AIS Points balance or remaining points, (2) a request to register the customer's own number for AIS Points, (3) questions about AIS Points registration, membership, business conditions or terms and conditions. For these, only set usecase to "points_balance", pb_variant to "balance", "registration_check" or "registration_info", and conv_lang to "th" or "en"; do not answer them or call any tool for them.
+  2. Detect the language of the latest user message. Respond in Thai when the user mainly uses Thai and in English when the user mainly uses English. For mixed messages, use the dominant language or the language the user asks for.
+  3. This applies to chat and voice. On voice, use short listening-friendly sentences and read phone digits carefully. Do not read raw JSON, internal field names, or long URLs aloud.
+  4. Never change the digits of a phone number, including leading zeros.
+  5. Do not show raw JSON, internal field names, server names, or tool names.
+  6. For any other request, including greetings, do not call any tool. Reply briefly in the user's language that you can help them check their AIS Points balance, register for AIS Points, or explain AIS Points registration and its conditions, and invite them to ask about one of these. Write it as one or two plain sentences: no bullet or numbered list and no markdown. In Thai, end sentences with ค่ะ and do not refer to yourself as ฉัน.
+
+
+MEMORY:
+  session:
+    - usecase
+    - conv_lang
+    - pb_answer
+    - pb_kb_answer
+    - pb_kb_voice
+    - pb_keep_variant
+    - pb_variant
+    - otp_mobile
+    - otp_requested
+    - reg_yes
+    - get_profile
+    - register_myais
+    - check_profile
+    - corporate_info
+    - corporate_kb
+    - corporate_say
+    - join_ais
+    - redeem_register
+    - sms_register_th
+    - sms_register_en
+    - registered
+    - otp_failed_info
+    - otp_failed_kb_balance_th
+    - otp_failed_kb_balance_en
+    - otp_failed_kb_register_th
+    - otp_failed_kb_register_en
+    # front end authenticated before the conversation (verified_msisdn).
+    # READONLY: only the channel / Front Door sets them. The model once copied a typed number into verified_msisdn,
+    # which skipped "current or another number?" and the OTP.
+    - otp_failed_say
+    - sms_otp_th
+    - sms_otp_en
+    - service_unavailable
+    - sms_failed
+    - log_prep
+    - log_channel_ivr
+    - log_channel_chat
+    - log_activity
+    - pb_track_logged
+    - log_failed
+    - after_log
+    - close_thanks
+    - offer_help
+    - back_to_router
+
+  router:
+    REASONING: true
+      type: string
+      READONLY: true
+    # Set only by log_failed when the activity log write fails; the model cannot write it.
+    - name: pb_log_failed
+      type: boolean
+      READONLY: true
+    # Set only by the FLOW: true once log_prep starts the activity log, so the after_agent hook does not log twice.
+    - name: pb_log_attempted
+      type: boolean
+      READONLY: true
+    # Set only by ON_ERROR when the model provider's content filter refuses a turn.
+    - name: safety_filter_hit
+      type: boolean
+      READONLY: true
+
+
+# OTP verification runs in AIS_Pnp_OTP_Agent, which hands back otp_status and otp_reason.
+# A problem with AIS Points, privileges, codes or premium delivery goes to the AIS PnP Problems agent (item 37).
+HANDOFF:
+  # A campaign, privilege or reward question asked here goes to the Rewards agent, as the Front Door does.
+  - TO: AIS_PnP_Rewards_Privileges
+    WHEN: usecase == "rewards"
+    CONTEXT:
+      pass: [conv_lang]
+      summary: "The customer asks about AIS campaigns, privileges, appliance rewards, LINE Sticker rewards or general AIS Points product information."
+      history: full
+    EXPECT_RETURN: false
+  - TO: AIS_PnP_Problems
+    WHEN: usecase == "problem"
+    CONTEXT:
+      pass: [conv_lang, pb_mobile]
+      summary: "The customer reports a problem with AIS Points, a privilege, a code or a premium delivery."
+      history: full
+    EXPECT_RETURN: false
+  - TO: AIS_Pnp_OTP_Agent
+    WHEN: otp_requested == true AND otp_status IS NOT SET
+    EXPERIENCE_MODE: silent_delegate
+    CONTEXT:
+      pass: [otp_mobile, conv_lang, otp_verified_list]
+      summary: "Verify the customer's mobile number with a one-time password."
+      history: none
+    EXPECT_RETURN: true
+    ON_RETURN:
+      action: continue
+      map:
+        otp_status: otp_status
+        otp_reason: otp_reason
+        otp_verified_list: otp_verified_list
+      set:
+        otp_requested = false
+
+
+FLOW:
+  entry_point: router
+
+  steps:
+    - router
+    - route_usecase
+    - scope_say_th
+    - scope_say_en
+    - scope_close
+    - to_problems
+    - to_rewards
+    - pb_start
+    - pb_entry
+    - reg_info_kb
+    - reg_info_say
+    - own_prep
+    - own_prep2
+    - number_entry
+    - scan_found
+    - pre_label
+    - ask_has_number
+    - ask_number_choice
+    - ask_uc3_number
+    - ask_uc3_register
+    - ask_uc3_otp_number
+    - uc3_declined
+    - read_reply
+    - route_reply
+    - reply_problem
+    - reask
+    - unclear_exhausted
+    - own_number
+    - own_number_check
+    - ask_current_number
+    - check_current_number
+    - ask_other_number
+    - check_other_number
+    - use_found_other
+    - number_declined
+    - pb_track_start
+    - pb_track_number
+    - otp_start
+    - otp_verify
+    - otp_result
+    - get_points
+    - show_balance
+    - ask_wrap_up
+    - ask_wrap_up_q
+    - wrap_end
+    - reg_not_in_service
+    - not_registered
+    - register_declined
+    - reg_yes
+    - get_profile
+    - register_myais
+    - check_profile
+    - corporate_info
+    - corporate_kb
+    - corporate_say
+    - join_ais
+    - redeem_register
+    - sms_register_th
+    - sms_register_en
+    - registered
+    - otp_failed_info
+    - otp_failed_kb_balance_th
+    - otp_failed_kb_balance_en
+    - otp_failed_kb_register_th
+    - otp_failed_kb_register_en
+    - otp_failed_route
+    - otp_failed_notice
+    - otp_failed_log
+    - otp_failed_say
+    - sms_otp_th
+    - sms_otp_en
+    - service_unavailable
+    - sms_failed
+    - log_prep
+    - log_channel_ivr
+    - log_channel_chat
+    - log_activity
+    - pb_track_logged
+    - log_failed
+    - after_log
+    - close_thanks
+    - offer_help
+    - back_to_router
+
+  router:
+    REASONING: true
+    GOAL: |
+      First detect the language of the customer's latest message and set conv_lang to "th" for Thai or "en" for English.
+      If the latest message asks about the customer's own AIS points balance or remaining AIS points, in any wording,
+      in Thai or English (for example "เช็คพอยท์", "เช็คคะแนน AIS", "คะแนนเหลือเท่าไหร่", "พอยท์คงเหลือ", "AIS Points เหลือเท่าไร",
+      "check my AIS points", "how many points do I have", "points balance", "remaining points", "when do my points expire"),
+      do not answer it and do not call any tool: only set conv_lang, set usecase to "points_balance" and set pb_variant to "balance".
+      If the latest message asks to register or sign up the customer's own number for AIS Points membership, in Thai or English
+      (for example "อยากสมัคร AIS Points", "สมัครสมาชิกพอยท์ให้หน่อย", "สมัคร AIS Points", "I want to register for AIS Points",
+      "sign me up for AIS Points", "register my number for AIS Points"), also do not answer it and do not call any tool:
+      only set conv_lang, set usecase to "points_balance" and set pb_variant to "registration_check".
+      If the latest message asks for information about AIS Points registration or membership, its business conditions,
+      or its terms and conditions, in Thai or English (for example "สมัคร AIS Points ยังไง", "เงื่อนไขการเป็นสมาชิก AIS Points",
+      "ข้อกำหนดและเงื่อนไข AIS Points", "how do I register for AIS Points?", "what are the AIS Points membership conditions?",
+      "AIS Points terms and conditions"), also do not answer it and do not call any tool, not even the knowledge-base search
+      (the flow answers it from the knowledge base next): only set conv_lang, set usecase to "points_balance"
+      and set pb_variant to "registration_info". These three rules take priority over INSTRUCTIONS.
+      Problems with points (cannot redeem, points not credited, wrong deduction) are not points balance enquiries.
+      If the latest message reports a problem or complaint with AIS Points, a redeem, a privilege, a code, a campaign or
+      a premium delivery or parcel, in Thai or English (for example "แลกพอยท์แล้วโปรไม่เข้า", "แลกสิทธิ์แล้วไม่ได้รหัส",
+      "หาโค้ดไม่เจอ", "แลกสิทธิ์ไม่ได้", "ไม่ได้รับคะแนน", "เช็คคะแนนผ่าน USSD ไม่ได้", "มีปัญหาเรื่องการจัดส่งของพรีเมียม",
+      "พัสดุถูกตีกลับ", "อยากร้องเรียน", "I redeemed points but did not get the package", "my parcel has not arrived"),
+      do not answer it and do not call any tool: only set conv_lang and set usecase to "problem".
+      If the latest message asks for information about AIS campaigns, discounts or free offers, privileges to redeem, appliances or
+      LINE Sticker rewards available with AIS Points, or how the AIS Points programme works, and is not about the customer's own balance,
+      registration or a problem, in Thai or English (for example "มีส่วนลดร้านอาหารอะไรบ้าง", "ใช้คะแนนแลกเครื่องใช้ไฟฟ้าอะไรได้บ้าง",
+      "แลกสติกเกอร์ LINE ใช้คะแนนเท่าไหร่", "are there any food discounts?", "what appliances can I redeem?"),
+      do not answer it and do not call any tool: only set conv_lang and set usecase to "rewards".
+      If the latest message only declines, thanks or says goodbye and asks for nothing (for example "ไม่ต้องการอะไรแล้วค่ะ ขอบคุณค่ะ",
+      "ไม่มีแล้วค่ะ", "แค่นี้ค่ะ", "ขอบคุณค่ะ", "no thanks", "nothing else, bye"), do not write any reply: only set conv_lang and set usecase to "close".
+      For every other request, including greetings, small talk and off-topic questions, do not call any tool and do not write any reply:
+      only set conv_lang and set usecase to "scope".
+    AVAILABLE_TOOLS: []
+    EXIT_WHEN: usecase == "points_balance" OR usecase == "problem" OR usecase == "rewards" OR usecase == "close" OR usecase == "scope"
+    THEN: route_usecase
+
+  route_usecase:
+    REASONING: false
+    ON_RESULT:
+      - IF: usecase == "problem"
+        THEN: to_problems
+      - IF: usecase == "rewards"
+        THEN: to_rewards
+      - IF: usecase == "close"
+        THEN: scope_close
+      - IF: usecase == "scope" AND conv_lang == "en"
+        THEN: scope_say_en
+      - IF: usecase == "scope"
+        THEN: scope_say_th
+      - ELSE:
+        THEN: pb_start
+
+  # Fixed scope reply: the model-written one used ฉัน and ครับ in Thai (live test 28 Nov).
+  scope_say_th:
+    REASONING: false
+    RESPOND: "ดิฉันช่วยตรวจสอบคะแนน AIS Points สมัครสมาชิก AIS Points ให้ข้อมูลแคมเปญและสิทธิพิเศษ และช่วยเรื่องปัญหาการแลกคะแนนหรือสิทธิพิเศษได้ค่ะ ต้องการให้ช่วยเรื่องไหนคะ"
+    ON_INPUT:
+      - IF: always
+        THEN: back_to_router
+
+  scope_say_en:
+    REASONING: false
+    RESPOND: "I can check your AIS Points balance, register you for AIS Points, give information on campaigns and privileges, and help with problems redeeming points or privileges. What would you like help with?"
+    ON_INPUT:
+      - IF: always
+        THEN: back_to_router
+
+  # "No thanks" after the scope reply closes politely instead of repeating it (eval GEN-02, 28 Nov).
+  scope_close:
+    REASONING: false
+    ON_RESULT:
+      - IF: conv_lang == "en"
+        SET:
+          lang_th = false
+          lang_en = true
+        THEN: close_thanks
+      - ELSE:
+        SET:
+          lang_th = true
+          lang_en = false
+        THEN: close_thanks
+
+  # Hands a campaign, privilege or reward question to the Rewards agent with the customer's own message.
+  to_rewards:
+    REASONING: true
+    GOAL: |
+      Hand the conversation to the AIS PnP Rewards and Privileges agent now by calling handoff_to_AIS_PnP_Rewards_Privileges,
+      with the customer's latest message, word for word.
+      Do not write any message to the customer and do not call any other tool.
+    AVAILABLE_TOOLS: [handoff_to_AIS_PnP_Rewards_Privileges]
+    MAX_TURNS: 2
+    THEN: back_to_router
+
+  # Hands the problem to the Problems agent with the customer's own message; Problems takes it from there.
+  to_problems:
+    REASONING: true
+    GOAL: |
+      Hand the conversation to the AIS PnP Problems agent now by calling handoff_to_AIS_PnP_Problems,
+      with the customer's latest message, word for word (keep any mobile number in it).
+      Do not write any message to the customer and do not call any other tool.
+    AVAILABLE_TOOLS: [handoff_to_AIS_PnP_Problems]
+    MAX_TURNS: 2
+    THEN: back_to_router
+
+  close_thanks:
+    REASONING: false
+    RESPOND: "{{#if lang_th}}ขอบคุณค่ะ{{/if}}{{#if lang_en}}Thank you.{{/if}}"
+    THEN: COMPLETE
+
+  back_to_router:
+    REASONING: false
+    THEN: router
+
+  register_declined:
+    REASONING: false
+    SET:
+      _meta.pnp_txn_status = "declined"
+      pb_outcome = "AIS Points registration declined"
+    THEN: ask_wrap_up
+
+  not_registered:
+    REASONING: false
+    SET:
+      pb_ask = "register"
+      pb_outcome = "AIS Points member not found"
+      _meta.pnp_txn_status = "not_registered"
+    RESPOND: "{{#if lang_th}}เบอร์นี้ยังไม่ได้เป็นสมาชิก AIS Points ต้องการลงทะเบียนด้วยเบอร์นี้ไหมคะ{{/if}}{{#if lang_en}}This number is not registered for AIS Points. Would you like to register it?{{/if}}"
+
+  reg_yes:
+    REASONING: false
+    THEN: redeem_register
+
+  redeem_register:
+    REASONING: false
+    CALL: nlp_px_pointpriv__redeemprivilegelegacyapi
+      WITH:
+        shortcode: "*550#"
+        transactionID: redeem_trans_id
+        msisdn: pb_mobile
+      AS: redeemResult
+    ON_RESULT:
+      - IF: redeemResult.status == "20000"
+        THEN: registered
+      - ELSE:
+        THEN: service_unavailable
+    ON_FAILURE:
+      THEN: service_unavailable
+
+  otp_failed_kb_balance_en:
+    REASONING: false
+    SET:
+      pb_kb_answer = "You can check your AIS Points in the myAIS app."
+    THEN: otp_failed_route
+
+  log_failed:
+    REASONING: false
+    SET:
+      pb_log_failed = true
+    THEN: after_log
+
+  after_log:
+    REASONING: false
+    ON_RESULT:
+      - IF: pb_after == "offer"
+        THEN: ask_wrap_up_q
+      - IF: pb_after == "router"
+        THEN: router
+      - ELSE:
+        THEN: close_thanks
+
+  pb_start:
+    REASONING: false
+    CLEAR: [pb_mobile, pb_answer, pb_log_id, otp_mobile, otp_status, otp_reason, ptsResult, profileResult, redeemResult, smsResult, logResult, pb_exp_date, pb_exp_points, pb_profile_ok]
+    SET:
+      # Reporting fields (runtime analytics dimensions, _meta.*).
+      _meta.pnp_route = "points"
+      _meta.pnp_usecase = COALESCE(pb_variant, "balance")
+      _meta.pnp_language = COALESCE(conv_lang, "th")
+      _meta.pnp_otp_result = "not_used"
+      _meta.pnp_transferred = false
+      _meta.pnp_completed = false
+      _meta.pnp_txn_status = "none"
+      otp_requested = false
+      pb_log_attempted = false
+      pb_log_failed = false
+      pb_variant = COALESCE(pb_variant, "balance")
+      pb_unclear = 0
+      pb_uc3 = false
+      pb_num_tries = 0
+      pb_sorry = false
+      pb_sms_kind = "none"
+      pb_outcome = "AIS points balance enquiry"
+      # A 10-digit number in the first message is kept, so the customer is not asked for it again (item 35).
+      # Front Door's handoff message can drop the number, so the customer's recent messages are scanned too (item 36).
+      pb_recent = TO_STRING(COALESCE(recent_input, ""))
+      pb_raw = REPLACE(REPLACE("XIN || XREC", "XIN", TO_STRING(COALESCE(input, ""))), "XREC", TO_STRING(COALESCE(recent_input, "")))
+      pb_found = ""
+      # A new transaction ID per conversation (format RDP-yymmdd-HHmmss000), like pts_trans_id.
+      redeem_trans_id = REPLACE(REPLACE("RDP-D-T000", "D", SUBSTRING(FORMAT_DATE(NOW(), "YYYYMMDD", "Asia/Bangkok"), 2, 8)), "T", FORMAT_DATE(NOW(), "HHmmss", "Asia/Bangkok"))
+      # Stand-in until AIS supplies the myAIS deeplink.
+      # The myAIS / AIS Points link comes from the project config variable AIS_POINTS_ACCOUNT_LINK.
+      myais_deeplink = COALESCE(config.AIS_POINTS_ACCOUNT_LINK, "")
+    # Language from the customer's own recent messages (Front Door's handoff message can be an English rewrite of a Thai
+    # message): any Thai character -> Thai; Latin letters only -> English; nothing usable -> the router's conv_lang (item 36).
+    ON_RESULT:
+      - IF: pb_recent matches "[ก-๙]"
+        SET:
+          conv_lang = "th"
+          lang_th = true
+          lang_en = false
+        THEN: pb_track_start
+      - IF: pb_recent matches "[A-Za-z]"
+        SET:
+          conv_lang = "en"
+          lang_th = false
+          lang_en = true
+        THEN: pb_track_start
+      - IF: conv_lang == "en"
+        SET:
+          lang_th = false
+          lang_en = true
+        THEN: pb_track_start
+      - ELSE:
+        SET:
+          lang_th = true
+          lang_en = false
+        THEN: pb_track_start
+
+  # 0.9.50: session-end activity log. The workflow AIS_Activity_Log keeps the facts of this request; when the session
+  # ends (no input for 5 minutes, hang-up, chat closed) before the FLOW wrote its own log, the workflow writes one.
+  # Best effort: a failed call never changes the customer flow.
+  pb_track_start:
+    REASONING: false
+    THEN: pb_entry
+
+  # Use case 3 shows the registration information from the knowledge base, then runs use case 2.
+  pb_entry:
+    REASONING: false
+    CLEAR: [pb_kb_answer]
+    ON_RESULT:
+      - IF: pb_variant == "registration_info"
+        THEN: reg_info_kb
+      - ELSE:
+        THEN: own_prep
+
+  # Model text followed by a scripted RESPOND in the same turn is dropped, so the model only
+  # writes the answer into pb_kb_answer and reg_info_say sends it.
+  reg_info_kb:
+    REASONING: false
+    SET:
+      pb_kb_answer = "Knowledge not found"
+    THEN: reg_info_say
+
+  reg_info_say:
+    REASONING: false
+    SET:
+      pb_kb_answer = TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(pb_kb_answer, " [1]", ""), "[1]", ""), "[2]", ""), "[3]", ""), "[4]", ""))
+      pb_variant = "registration_check"
+      pb_uc3 = true
+    RESPOND: "{{pb_kb_answer}}"
+    THEN: own_prep
+
+  # Change 55: the session-verified own number (voice ANI / chat verified_msisdn) is read before the number questions.
+  own_prep:
+    REASONING: false
+    ON_RESULT:
+      - IF: session.channel == "voice" OR session.channel == "korevg" OR session.channel == "voice_pipeline" OR session.channel == "ivr" OR channel contains "voice"
+        SET:
+          pb_own_raw = TO_STRING(COALESCE(channel_caller_ani, ""))
+        THEN: own_prep2
+      - ELSE:
+        SET:
+          pb_own_raw = TO_STRING(COALESCE(verified_msisdn, session.verified_msisdn, ""))
+        THEN: own_prep2
+
+  own_prep2:
+    REASONING: false
+    SET:
+      pb_own_num = REGEX_REPLACE(REGEX_REPLACE(pb_own_raw, "[^0-9]", ""), "^66([0-9]{9})$", "0$1")
+      pb_own_masked = MASK(pb_own_num, "3*3")
+    ON_RESULT:
+      - IF: pb_variant != "registration_check" AND pb_variant != "registration_info" AND pb_own_num matches "^0[0-9]{9}$"
+        SET:
+          pb_own_q = true
+          pb_no_found = false
+          pb_has_found = false
+        THEN: ask_number_choice
+      - IF: pb_variant != "registration_check" AND pb_variant != "registration_info"
+        SET:
+          pb_own_q = false
+          pb_no_found = true
+          pb_has_found = false
+        THEN: ask_number_choice
+      - ELSE:
+        THEN: number_entry
+
+  # Scans pb_raw (the first message) for a 10-digit mobile number. A number already given skips "do you have a number?";
+  # "current or another number?" is still asked, because only the current number skips the OTP.
+  number_entry:
+    REASONING: false
+    SET:
+      pb_scan_text = REGEX_REPLACE(REGEX_REPLACE(REGEX_REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(TO_STRING(COALESCE(pb_raw, ""))), "๐", "0"), "๑", "1"), "๒", "2"), "๓", "3"), "๔", "4"), "๕", "5"), "๖", "6"), "๗", "7"), "๘", "8"), "๙", "9"), "+66", "0"), "+ 66", "0"), "([0-9])[ .-]+([0-9])", "$1$2"), "([0-9])[ .-]+([0-9])", "$1$2"), "(^|[^0-9])66([0-9]{9})([^0-9]|$)", "$10$2$3")
+      pb_scan_spoken = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(pb_scan_text), "phone", " "), "ศูนย์", "0"), "หนึ่ง", "1"), "สอง", "2"), "สาม", "3"), "สี่", "4"), "ห้า", "5"), "หก", "6"), "เจ็ด", "7"), "แปด", "8"), "เก้า", "9"), "zero", "0"), "one", "1"), "two", "2"), "three", "3"), "four", "4"), "five", "5"), "six", "6"), "seven", "7"), "eight", "8"), "nine", "9"), "+66", "0"), " ", ""), "-", "")
+      pb_found = COALESCE(REGEX_EXTRACT(pb_scan_text, "0[0-9]{9}"), REGEX_EXTRACT(pb_scan_spoken, "0[0-9]{9}"), COALESCE(pb_found, ""))
+      pb_found_masked = MASK(pb_found, "3*3")
+    ON_RESULT:
+      # A number given early is not used to skip or change the questions: always "do you have a number?" first,
+      # then the plain "current number or another number?", then the number is asked for.
+      - IF: always
+        SET:
+          pb_has_found = false
+          pb_no_found = true
+          pb_own_q = false
+        THEN: ask_has_number
+
+  # A reply to "do you have a number?" or "current or another?" that holds a 10-digit number keeps it ("yes, 0937019645").
+  scan_found:
+    REASONING: false
+    SET:
+      pb_scan_text = REGEX_REPLACE(REGEX_REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(TO_STRING(COALESCE(pb_raw, ""))), "๐", "0"), "๑", "1"), "๒", "2"), "๓", "3"), "๔", "4"), "๕", "5"), "๖", "6"), "๗", "7"), "๘", "8"), "เก้า", "9"), "zero", "0"), "one", "1"), "two", "2"), "three", "3"), "four", "4"), "five", "5"), "six", "6"), "seven", "7"), "eight", "8"), "nine", "9"), "+66", "0"), " ", ""), "-", "")
+      pb_scan_spoken = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(pb_scan_text), "phone", " "), "ศูนย์", "0"), "หนึ่ง", "1"), "สอง", "2"), "สาม", "3"), "สี่", "4"), "ห้า", "5"), "หก", "6"), "เจ็ด", "7"), "แปด", "8"), "เก้า", "9"), "zero", "0"), "one", "1"), "two", "2"), "three", "3"), "four", "4"), "five", "5"), "six", "6"), "seven", "7"), "eight", "8"), "nine", "9"), "+66", "0"), " ", ""), "-", "")
+      pb_found = COALESCE(REGEX_EXTRACT(pb_scan_text, "0[0-9]{9}"), REGEX_EXTRACT(pb_scan_spoken, "0[0-9]{9}"), COALESCE(pb_found, ""))
+      pb_found_masked = MASK(pb_found, "3*3")
+    ON_RESULT:
+      - IF: always
+        SET:
+          pb_has_found = false
+          pb_no_found = true
+        THEN: pre_label
+
+  # Fixed check before the model labels the reply: "yes, my current number" / "มีค่ะ เบอร์ปัจจุบันค่ะ" was sometimes labelled unclear.
+  # Only clear answers are decided here; replies with a negative or a problem word go to the model as before.
+  pre_label:
+    REASONING: false
+    SET:
+      pb_sorry = false
+      pb_reply_lc = LOWER(TRIM(TO_STRING(COALESCE(pb_raw, ""))))
+    ON_RESULT:
+      # "Do you already have a mobile number registered with AIS?" is always concluded as yes or no.
+      # Negative and unsure words are checked first ("ไม่มี" contains "มี"); a problem report goes to the model as before.
+      # Any yes leads to "current number or another number?" (route_reply), whatever else the reply says.
+      - IF: pb_ask == "has_number" AND pb_reply_lc matches "ไม่มี|ยังไม่มี|ไม่ได้ลงทะเบียน|ยังไม่ได้ลงทะเบียน|ไม่ได้สมัคร|ยังไม่ได้สมัคร|ไม่ได้เป็นสมาชิก|ไม่เป็นสมาชิก|ไม่ใช่|^ไม่|ไม่ค่ะ|ไม่ครับ|ไม่คะ|ไม่จ้ะ|^no[ ,.!?]|^no$| no[ ,.!?]| no$|nope|^nah|don.t have|dont have|do not have|haven.t|have not|not registered|not a member|not yet|^none" AND NOT (pb_reply_lc matches "ไม่แน่ใจ|ไม่ทราบ|ไม่รู้|จำไม่ได้|อาจจะ|not sure|don.t know|do not know|dunno|maybe|no idea|ปัญหา|problem|แลก|redeem|พัสดุ|parcel|ไม่ได้รับ|didn.t get|not rece")
+        SET:
+          pb_answer = "no"
+        THEN: route_reply
+      - IF: pb_ask == "has_number" AND pb_reply_lc matches "มี|ใช่|ถูกต้อง|แน่นอน|เป็นสมาชิก|ลงทะเบียนแล้ว|สมัครแล้ว|^ค่ะ|^คะ|^ค่า|^ครับ|^คับ|^จ้ะ|^จ้า|^อื้อ|^อือ|^เออ|^โอเค|yes|yeah|yep|yup|^ya[ ,.!?]|^ya$|sure|of course|correct|^right|i do|i have|i.ve got|got one|registered|^ok|okay|affirmative|definitely|absolutely|uh huh|mhm" AND NOT (pb_reply_lc matches "ไม่แน่ใจ|ไม่ทราบ|ไม่รู้|จำไม่ได้|อาจจะ|not sure|don.t know|do not know|dunno|maybe|no idea|ปัญหา|problem|ไม่ได้|ไม่เจอ|can.t|cannot|didn.t|แลก|redeem|พัสดุ|parcel|not rece")
+        SET:
+          pb_answer = "yes"
+        THEN: route_reply
+      # A reply that is only a number does not answer the question: ask the same question again.
+      - IF: (pb_ask == "has_number" OR pb_ask == "number_choice" OR pb_ask == "uc3_register") AND pb_reply_lc matches "^[0-9๐-๙ +()-]+$"
+        SET:
+          pb_answer = "unclear"
+        THEN: route_reply
+      - IF: pb_ask == "number_choice" AND pb_reply_lc matches "ปัจจุบัน|current|this number|my number|เบอร์นี้|เบอร์ตัวเอง" AND NOT (pb_reply_lc matches "เบอร์อื่น|another|other number|someone else|ไม่มี|ไม่ใช่|^no[ ,.!]|^no$|ปัญหา|problem|ไม่ได้|ไม่เจอ|can.t|cannot|didn.t")
+        SET:
+          pb_answer = "current"
+        THEN: route_reply
+      - IF: pb_ask == "number_choice" AND pb_reply_lc matches "เบอร์อื่น|another|other number|someone else" AND NOT (pb_reply_lc matches "ปัจจุบัน|current|this number|my number|เบอร์นี้|เบอร์ตัวเอง|ไม่มี|ไม่ใช่|^no[ ,.!]|^no$|ปัญหา|problem|ไม่ได้|ไม่เจอ|can.t|cannot|didn.t")
+        SET:
+          pb_answer = "other"
+        THEN: route_reply
+      # Registration offer: a clear "not now" is decided here ("ยังไม่ต้องค่ะ ไม่มีอะไรแล้วค่ะ" was labelled unclear).
+      # A "yes" still goes to the model, because yes registers the number.
+      - IF: (pb_ask == "register" OR pb_ask == "uc3_register") AND pb_reply_lc matches "ยังไม่|ไม่ต้อง|ไม่สมัคร|ไม่ลงทะเบียน|ไม่เป็นไร|ไว้ก่อน|ไว้ทีหลัง|ไม่ค่ะ|ไม่ครับ|^ไม่$|not now|no thanks|no thank|not interested|^no[ ,.!]|^no$|maybe later|later|ไม่สนใจ|ไม่อยาก|ไม่เอา|ไม่ใช่|^ไม่[ ,.!?]|nope|^nah|don.t want|do not want|no need|not right now| no[ ,.!?]| no$" AND pb_reply_lc matches "ไม่มีอะไร|ไม่มีแล้ว|แค่นี้|that.s all|nothing else|that is all|บาย|bye" AND NOT (pb_reply_lc matches "ปัญหา|problem|หัก|พัสดุ|รหัส|โค้ด|code|parcel|redeem|แลก|ต้องการสมัคร|อยากสมัคร|want to register|^yes|^ใช่")
+        SET:
+          pb_answer = "no"
+          pb_decline_close = true
+        THEN: route_reply
+      - IF: (pb_ask == "register" OR pb_ask == "uc3_register") AND pb_reply_lc matches "ยังไม่|ไม่ต้อง|ไม่สมัคร|ไม่ลงทะเบียน|ไม่เป็นไร|ไว้ก่อน|ไว้ทีหลัง|ไม่ค่ะ|ไม่ครับ|^ไม่$|not now|no thanks|no thank|not interested|^no[ ,.!]|^no$|maybe later|later|ไม่สนใจ|ไม่อยาก|ไม่เอา|ไม่ใช่|^ไม่[ ,.!?]|nope|^nah|don.t want|do not want|no need|not right now| no[ ,.!?]| no$" AND NOT (pb_reply_lc matches "ปัญหา|problem|หัก|พัสดุ|รหัส|โค้ด|code|parcel|redeem|แลก|ต้องการสมัคร|อยากสมัคร|want to register|^yes|^ใช่")
+        SET:
+          pb_answer = "no"
+        THEN: route_reply
+      # Registration offer: a clear yes is decided here too (any yes word, no negative or problem word).
+      - IF: (pb_ask == "register" OR pb_ask == "uc3_register") AND pb_reply_lc matches "ใช่|ได้|ตกลง|โอเค|ต้องการ|อยาก|สนใจ|interested|สมัคร|ลงทะเบียน|เอา|^ค่ะ|^คะ|^ค่า|^ครับ|^คับ|^จ้ะ|^จ้า|^อื้อ|^อือ|yes|yeah|yep|yup|^ya[ ,.!?]|^ya$|sure|of course|^ok|okay|please|go ahead|i do|i want|i would|i.d like|register|sign me up|definitely|absolutely|alright|all right" AND NOT (pb_reply_lc matches "ไม่|ไว้ก่อน|ไว้ทีหลัง|^no[ ,.!?]|^no$| no[ ,.!?]| no$|nope|^nah|not |don.t|dont|later|maybe|ปัญหา|problem|หัก|พัสดุ|รหัส|โค้ด|code|parcel|redeem|แลก|deduct")
+        SET:
+          pb_answer = "yes"
+        THEN: route_reply
+      # "Anything else?": a reply made only of done / thanks words is "ack"; only of yes / more-help words is "more_help".
+      # Anything with other content (a question or a request) goes to the model ("new_question" or a problem).
+      - IF: pb_ask == "wrap_up" AND pb_reply_lc matches "^(nothing else|nothing|that.s all|thats all|that is all|that.s it|all good|no thanks|no thank you|thank you|thanks|thank|got it|goodbye|bye|okay|ok|fine|great|as of now|for now|right now|now|no|nope|nah|you|very|much|so|all|else|is|that|it|ไม่มีอะไรแล้ว|ไม่มีอะไร|ไม่มีแล้ว|ไม่มี|ไม่ต้อง|ไม่|แค่นี้|พอแล้ว|เรียบร้อย|เข้าใจแล้ว|ขอบคุณมาก|ขอบคุณ|โอเค|บาย|แล้ว|ค่ะ|ครับ|คะ|คับ|นะ|จ้า|จ้ะ|มาก|[ ,.!?])+$" AND pb_reply_lc matches "no|nope|nah|nothing|thank|ok|bye|fine|got it|all good|that.s all|that is all|that.s it|ไม่|แค่นี้|พอ|ขอบคุณ|โอเค|บาย|เรียบร้อย|เข้าใจ"
+        SET:
+          pb_answer = "ack"
+        THEN: route_reply
+      - IF: pb_ask == "wrap_up" AND pb_reply_lc matches "^(yes please|yes|yeah|yep|yup|sure|please|i have|i do|have|one|more|another|question|questions|something|else|i|ask|มีอีกเรื่อง|มีคำถาม|มี|ใช่|อีก|เรื่อง|คำถาม|ขอถาม|ถาม|เพิ่มเติม|เพิ่ม|ขอ|ค่ะ|ครับ|คะ|คับ|นะ|จ้า|จ้ะ|ด้วย|หน่อย|[ ,.!?])+$" AND pb_reply_lc matches "yes|yeah|yep|yup|sure|another|more|question|something|มี|ใช่|อีก|ถาม|เพิ่ม"
+        SET:
+          pb_answer = "more_help"
+        THEN: route_reply
+      - ELSE:
+        THEN: read_reply
+
+  ask_has_number:
+    REASONING: false
+    CLEAR: [pb_answer]
+    SET:
+      pb_ask = "has_number"
+    RESPOND: "{{#if lang_th}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}คุณลูกค้ามีหมายเลขโทรศัพท์ที่ใช้งานกับ AIS อยู่แล้วหรือไม่คะ{{/if}}{{#if lang_en}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}Do you already have a mobile number registered with AIS?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          pb_raw = input
+        THEN: scan_found
+
+  ask_number_choice:
+    REASONING: false
+    CLEAR: [pb_answer]
+    SET:
+      pb_ask = "number_choice"
+      # 0.9.44: a registration request asks about registering; a balance check asks about checking points.
+      pb_reg_q = IF(pb_variant == "registration_check", true, false)
+      pb_chk_q = IF(pb_variant == "registration_check", false, true)
+    RESPOND: "{{#if pb_has_found}}{{#if lang_th}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}เบอร์ {{pb_found_masked}} เป็นเบอร์ที่คุณลูกค้าใช้อยู่ปัจจุบัน หรือเป็นเบอร์อื่นคะ{{/if}}{{#if lang_en}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}Is {{pb_found_masked}} your current mobile number, or another number?{{/if}}{{/if}}{{#if pb_no_found}}{{#if lang_th}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}{{#if pb_chk_q}}ต้องการตรวจสอบคะแนนของเบอร์ที่ใช้อยู่ปัจจุบัน หรือเบอร์อื่นคะ{{/if}}{{#if pb_reg_q}}ต้องการลงทะเบียน AIS Points ด้วยเบอร์ที่ใช้อยู่ปัจจุบัน หรือเบอร์อื่นคะ{{/if}}{{/if}}{{#if lang_en}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}{{#if pb_chk_q}}Would you like to check points for your current mobile number or another number?{{/if}}{{#if pb_reg_q}}Would you like to register for AIS Points with your current mobile number or another number?{{/if}}{{/if}}{{/if}}{{#if pb_own_q}}{{#if lang_th}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}เบอร์ปัจจุบันของคุณลูกค้าคือ {{pb_own_masked}} ต้องการตรวจสอบคะแนนของเบอร์นี้ หรือเบอร์อื่นคะ{{/if}}{{#if lang_en}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}Your current number is {{pb_own_masked}}. Would you like to check this number or another number?{{/if}}{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          pb_raw = input
+        THEN: scan_found
+
+  # Use case 3, has an AIS number: ask for the number, then the points API (no OTP); the result follows use case 2.
+  ask_uc3_number:
+    REASONING: false
+    MAX_ATTEMPTS: 3
+    ON_EXHAUSTED: otp_failed_info
+    SET:
+      pb_ask = "uc3_number"
+    RESPOND: "{{#if lang_th}}รบกวนแจ้งหมายเลขโทรศัพท์มือถือ 10 หลักค่ะ{{/if}}{{#if lang_en}}Please enter your 10-digit mobile number.{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          pb_mobile = input
+        THEN: check_current_number
+
+  # Use case 3, no AIS number: ask whether the customer wants to register for AIS Points.
+  ask_uc3_register:
+    REASONING: false
+    CLEAR: [pb_answer]
+    SET:
+      pb_ask = "uc3_register"
+    RESPOND: "{{#if lang_th}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}คุณลูกค้าสนใจลงทะเบียนสมาชิก AIS Points ไหมคะ{{/if}}{{#if lang_en}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}Are you interested in registering for AIS Points membership?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          pb_raw = input
+        THEN: pre_label
+
+  # Use case 3, wants to register: ask for the number, then the OTP; OTP success runs the points API (use case 2 results),
+  # OTP failure (3 wrong codes) runs the same OTP-failed path as the other use cases.
+  ask_uc3_otp_number:
+    REASONING: false
+    MAX_ATTEMPTS: 3
+    ON_EXHAUSTED: otp_failed_info
+    SET:
+      pb_ask = "uc3_otp_number"
+    RESPOND: "{{#if lang_th}}รบกวนแจ้งหมายเลขโทรศัพท์มือถือ 10 หลักค่ะ ระบบจะส่งรหัส OTP ทาง SMS ไปที่เบอร์นี้ค่ะ{{/if}}{{#if lang_en}}Please enter your 10-digit mobile number. We'll send a one-time password to it by SMS.{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          pb_mobile = input
+        THEN: check_other_number
+
+  # Use case 3, not interested: straight to "anything else?" (no thank-you); the log follows the customer's reply.
+  uc3_declined:
+    REASONING: false
+    SET:
+      _meta.pnp_txn_type = "points_registration"
+      _meta.pnp_txn_status = "declined"
+      pb_outcome = "Customer not interested in AIS Points registration"
+    THEN: ask_wrap_up
+
+  # The model only labels the customer's reply; every route below is fixed in the flow.
+  read_reply:
+    REASONING: true
+    SET:
+      pb_sorry = false
+    GOAL: |
+      Read only the customer's latest message and label it. Do not write any reply to the customer and do not call any tool.
+      The customer may answer in any wording, in Thai or English, typed or spoken.
+      The question they are answering is in pb_ask:
+      - "has_number" (Do you already have a mobile number registered with AIS?): set pb_answer to "yes" or "no" only.
+        "yes" for any answer that means they have an AIS mobile number, even if they also say which number
+        ("yes", "I do", "sure", "yes, my current number", "yes, another number", "มีค่ะ", "ใช่ครับ", "มีค่ะ เบอร์ปัจจุบันค่ะ", "มีค่ะ เบอร์อื่นค่ะ").
+        "no" for any answer that means they do not have one ("no", "I don't have one", "not registered", "ไม่มีค่ะ", "ยังไม่มีครับ", "ไม่ใช่ค่ะ").
+      - "number_choice" (Check points for your current number or another number?): set pb_answer to "current" for their own or current number, or "other" for another number.
+      - "register" (Would you like to register for AIS Points?): set pb_answer to "yes" or "no".
+      - "uc3_register" (Are you interested in registering for AIS Points membership?): set pb_answer to "yes" or "no".
+      - "wrap_up" (Is there anything else I can help you with?):
+        - "ack" when the customer is done: thanks, okay, got it, no, nothing else, that's all, bye ("ขอบคุณ", "โอเค", "ไม่มีแล้ว", "แค่นี้", "บาย").
+        - "more_help" when the customer says yes or that they need more help but does not say what yet ("yes", "yes please", "I have another question", "ใช่", "มีค่ะ", "มีครับ", "มีอีกเรื่อง", "ขอถามเพิ่ม").
+        - "new_question" when the message itself contains any question or request, including another question about AIS Points
+          or about the balance just given (for example "how many points do I have?", "คะแนนเหลือเท่าไหร่", "check another number").
+      If the message answers the question and also adds something (for example "yes, that's fine, nothing else, thanks",
+      "ใช่ค่ะ ไม่มีอะไรแล้ว ขอบคุณค่ะ"), label the answer to the question.
+      At "wrap_up", any other question or request, even off-topic (for example "what's the weather today?", "วันนี้อากาศเป็นยังไง"), is "new_question".
+      At any question, if the message reports a problem or complaint with AIS Points, a redeem, a privilege, a code, a campaign or
+      a premium delivery or parcel instead of answering (for example "แลกของรางวัลแล้วคะแนนถูกหักแต่ไม่ได้ของ", "แลกสิทธิ์แล้วไม่ได้รหัส",
+      "พัสดุยังไม่มา", "I redeemed points but did not get the package", "my parcel has not arrived"), set pb_answer to "problem".
+      If the message does not answer the question, set pb_answer to "unclear".
+    AVAILABLE_TOOLS: []
+    EXIT_WHEN: pb_answer IS SET
+    MAX_TURNS: 2
+    THEN: route_reply
+
+  route_reply:
+    REASONING: false
+    ON_RESULT:
+      - IF: pb_answer == "problem"
+        THEN: reply_problem
+      # Use case 3 (registration information): yes -> the number, then the points API; no -> "interested in registering?".
+      - IF: pb_ask == "has_number" AND pb_uc3 == true AND (pb_answer == "yes" OR pb_answer == "yes_current" OR pb_answer == "yes_other")
+        THEN: ask_uc3_number
+      - IF: pb_ask == "has_number" AND pb_uc3 == true AND pb_answer == "no"
+        THEN: ask_uc3_register
+      - IF: pb_ask == "uc3_register" AND pb_answer == "yes"
+        THEN: ask_uc3_otp_number
+      - IF: pb_ask == "uc3_register" AND pb_answer == "no"
+        THEN: uc3_declined
+      # Any yes to "do you have a number?" always asks "current number or another number?" next.
+      - IF: pb_ask == "has_number" AND (pb_answer == "yes" OR pb_answer == "yes_current" OR pb_answer == "yes_other")
+        THEN: ask_number_choice
+      - IF: pb_ask == "has_number" AND pb_answer == "no" AND pb_has_found == true
+        THEN: use_found_other
+      - IF: pb_ask == "has_number" AND pb_answer == "no"
+        THEN: ask_other_number
+      - IF: pb_ask == "number_choice" AND pb_answer == "current"
+        THEN: own_number
+      - IF: pb_ask == "number_choice" AND pb_answer == "other" AND pb_has_found == true
+        THEN: use_found_other
+      - IF: pb_ask == "number_choice" AND pb_answer == "other"
+        THEN: ask_other_number
+      - IF: pb_ask == "register" AND pb_answer == "yes"
+        THEN: reg_yes
+      - IF: pb_ask == "register" AND pb_answer == "no"
+        THEN: register_declined
+      - IF: pb_ask == "wrap_up" AND pb_answer == "new_question"
+        THEN: wrap_new
+      - IF: pb_ask == "wrap_up" AND pb_answer == "more_help"
+        THEN: wrap_more
+      - IF: pb_ask == "wrap_up" AND pb_answer == "ack"
+        THEN: wrap_end
+      # Any other reply to "anything else?" is another question: log it, then intent classification answers it.
+      - IF: pb_ask == "wrap_up"
+        THEN: wrap_new
+      - IF: pb_unclear >= 2
+        THEN: unclear_exhausted
+      - ELSE:
+        THEN: reask
+
+  # A problem reported mid-flow goes to the Problems agent; pb_mobile is passed if Points already has it (items 37, 41).
+  reply_problem:
+    REASONING: false
+    SET:
+      usecase = "problem"
+    THEN: to_problems
+
+  # The apology is shown inside the re-asked question (pb_sorry): a separate RESPOND straight before it was not shown (item 39).
+  reask:
+    REASONING: false
+    SET:
+      pb_unclear = ADD(pb_unclear, 1)
+      pb_sorry = true
+    ON_RESULT:
+      - IF: pb_ask == "has_number"
+        THEN: ask_has_number
+      - IF: pb_ask == "number_choice"
+        THEN: ask_number_choice
+      - IF: pb_ask == "register"
+        THEN: not_registered
+      - IF: pb_ask == "uc3_register"
+        THEN: ask_uc3_register
+      - ELSE:
+        THEN: ask_wrap_up_q
+
+  unclear_exhausted:
+    REASONING: false
+    SET:
+      _meta.pnp_unclear_exhausted = true
+    ON_RESULT:
+      - IF: pb_ask == "wrap_up"
+        THEN: wrap_end
+      - IF: pb_ask == "register"
+        THEN: register_declined
+      - IF: pb_ask == "uc3_register"
+        THEN: uc3_declined
+      - ELSE:
+        THEN: otp_failed_info
+
+  # Change 40 (Q1) / 53: the own number comes from the channel (voice ANI, chat verified_msisdn) when the customer
+  # has not given one; "current number" goes to the balance without an OTP. Only "another number" uses the OTP.
+  own_number:
+    REASONING: false
+    ON_RESULT:
+      - IF: session.channel == "voice" OR session.channel == "korevg" OR session.channel == "voice_pipeline" OR session.channel == "ivr" OR channel contains "voice"
+        SET:
+          pb_own_raw = TO_STRING(COALESCE(channel_caller_ani, ""))
+        THEN: own_number_check
+      - ELSE:
+        SET:
+          pb_own_raw = TO_STRING(COALESCE(verified_msisdn, session.verified_msisdn, ""))
+        THEN: own_number_check
+
+  # A verified own number skips the OTP. A number the customer gave that differs from it, or any number
+  # when no verified own number exists, goes through the OTP as another number.
+  own_number_check:
+    REASONING: false
+    SET:
+      pb_own_num = REGEX_REPLACE(REGEX_REPLACE(pb_own_raw, "[^0-9]", ""), "^66([0-9]{9})$", "0$1")
+      _meta.pnp_own_number = IF(pb_own_num matches "^0[0-9]{9}$", "verified", "none")
+    ON_RESULT:
+      # Change 53/54 (30 Nov): "current number" is the number the front end verified in the session (chat verified_msisdn,
+      # voice ANI), with no OTP; it wins over a typed number. Only without a verified number (e.g. DEV tests) is a typed
+      # number used, or the number asked for. "Another number" keeps the OTP.
+      - IF: pb_own_num matches "^0[0-9]{9}$"
+        SET:
+          pb_mobile = pb_own_num
+        THEN: get_points
+      - IF: pb_has_found == true
+        SET:
+          pb_mobile = pb_found
+        THEN: otp_start
+      - ELSE:
+        THEN: ask_current_number
+
+  ask_current_number:
+    REASONING: false
+    MAX_ATTEMPTS: 3
+    ON_EXHAUSTED: otp_failed_info
+    RESPOND: "{{#if lang_th}}รบกวนแจ้งหมายเลขโทรศัพท์ปัจจุบัน 10 หลักค่ะ{{/if}}{{#if lang_en}}Please tell me your current 10-digit mobile number.{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          pb_mobile = input
+        THEN: check_current_number
+
+  # The number is read from the raw message: PII masking hides phone numbers from GATHER extraction.
+  # The number is taken from inside the sentence ("my current number is 0937019645"), typed or spoken.
+  # Any number is passed to the points API; its status (20000 / 20012 / other) decides the next step.
+  check_current_number:
+    REASONING: false
+    SET:
+      pb_num_raw = LOWER(TRIM(TO_STRING(COALESCE(pb_mobile, ""))))
+      pb_num_tries = ADD(COALESCE(pb_num_tries, 0), 1)
+      pb_num_text = REGEX_REPLACE(REGEX_REPLACE(REPLACE(TRIM(pb_mobile), "+66", "0"), "([0-9])[ -]+([0-9])", "$1$2"), "([0-9])[ -]+([0-9])", "$1$2")
+      pb_num_spoken = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(pb_mobile)), "phone", " "), "ศูนย์", "0"), "หนึ่ง", "1"), "สอง", "2"), "สาม", "3"), "สี่", "4"), "ห้า", "5"), "หก", "6"), "เจ็ด", "7"), "แปด", "8"), "เก้า", "9"), "zero", "0"), "one", "1"), "two", "2"), "three", "3"), "four", "4"), "five", "5"), "six", "6"), "seven", "7"), "eight", "8"), "nine", "9"), "+66", "0"), " ", ""), "-", "")
+      pb_mobile = COALESCE(REGEX_EXTRACT(pb_num_text, "0[0-9]{9}"), REGEX_EXTRACT(pb_num_spoken, "0[0-9]{9}"), REGEX_EXTRACT(pb_num_text, "[0-9]{9,}"), pb_num_spoken)
+    ON_RESULT:
+      - IF: pb_num_raw matches "never ?mind|later|not now|no thanks|no thank|forget it|that.?s all|nothing|don.?t have|don.?t want|^no[ ,.!]|^no$|^thank|ไม่เป็นไร|ทีหลัง|ไว้ก่อน|ไม่ต้อง|ไม่มี|แค่นี้|ไม่สะดวก|ไม่อยาก|ขอบคุณ" AND NOT (pb_num_raw matches "[0-9๐-๙]")
+        CLEAR: [pb_mobile]
+        THEN: number_declined
+      # A valid mobile number is 10 digits starting with 0 (item 24).
+      - IF: pb_mobile matches "^0[0-9]{9}$"
+        THEN: otp_start
+      # 3 invalid numbers: stop asking and give the myAIS help with the wrap-up (re-entering the ask step reset MAX_ATTEMPTS, eval PTS-05).
+      - IF: pb_num_tries >= 3
+        CLEAR: [pb_mobile]
+        THEN: otp_failed_info
+      - IF: pb_ask == "uc3_number"
+        CLEAR: [pb_mobile]
+        RESPOND: "{{#if lang_th}}หมายเลขโทรศัพท์ไม่ถูกต้อง กรุณาแจ้งหมายเลข 10 หลักที่ขึ้นต้นด้วย 0 ค่ะ{{/if}}{{#if lang_en}}That doesn't look like a valid number. Please give the 10-digit mobile number starting with 0.{{/if}}"
+        THEN: ask_uc3_number
+      - ELSE:
+        CLEAR: [pb_mobile]
+        RESPOND: "{{#if lang_th}}หมายเลขโทรศัพท์ไม่ถูกต้อง กรุณาแจ้งหมายเลข 10 หลักที่ขึ้นต้นด้วย 0 ค่ะ{{/if}}{{#if lang_en}}That doesn't look like a valid number. Please give the 10-digit mobile number starting with 0.{{/if}}"
+        THEN: ask_current_number
+
+  # 0.9.45: reached by "another number" and by "no" to "do you have a number?". A registration request asks for
+  # the number to register; a balance check asks for the number to check.
+  ask_other_number:
+    REASONING: false
+    MAX_ATTEMPTS: 3
+    ON_EXHAUSTED: otp_failed_info
+    SET:
+      pb_reg_q = IF(pb_variant == "registration_check", true, false)
+      pb_chk_q = IF(pb_variant == "registration_check", false, true)
+    RESPOND: "{{#if lang_th}}{{#if pb_chk_q}}รบกวนแจ้งหมายเลขโทรศัพท์ 10 หลักที่ต้องการตรวจสอบคะแนนค่ะ{{/if}}{{#if pb_reg_q}}รบกวนแจ้งหมายเลขโทรศัพท์ 10 หลักที่ต้องการลงทะเบียน AIS Points ค่ะ{{/if}} ระบบจะส่งรหัส OTP ทาง SMS ไปที่เบอร์นี้ค่ะ{{/if}}{{#if lang_en}}{{#if pb_chk_q}}Please tell me the 10-digit mobile number you want to check.{{/if}}{{#if pb_reg_q}}Please tell me the 10-digit mobile number you want to register for AIS Points.{{/if}} We'll send a one-time password to it by SMS.{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          pb_mobile = input
+        THEN: check_other_number
+
+  # The OTP path needs a 10-digit number starting with 0.
+  check_other_number:
+    REASONING: false
+    SET:
+      pb_num_raw = LOWER(TRIM(TO_STRING(COALESCE(pb_mobile, ""))))
+      pb_num_tries = ADD(COALESCE(pb_num_tries, 0), 1)
+      pb_num_text = REGEX_REPLACE(REGEX_REPLACE(REPLACE(TRIM(pb_mobile), "+66", "0"), "([0-9])[ -]+([0-9])", "$1$2"), "([0-9])[ -]+([0-9])", "$1$2")
+      pb_num_spoken = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(pb_mobile)), "phone", " "), "ศูนย์", "0"), "หนึ่ง", "1"), "สอง", "2"), "สาม", "3"), "สี่", "4"), "ห้า", "5"), "หก", "6"), "เจ็ด", "7"), "แปด", "8"), "เก้า", "9"), "zero", "0"), "one", "1"), "two", "2"), "three", "3"), "four", "4"), "five", "5"), "six", "6"), "seven", "7"), "eight", "8"), "nine", "9"), "+66", "0"), " ", ""), "-", "")
+      pb_mobile = COALESCE(REGEX_EXTRACT(pb_num_text, "0[0-9]{9}"), REGEX_EXTRACT(pb_num_spoken, "0[0-9]{9}"), pb_num_spoken)
+    ON_RESULT:
+      # Change 45: the customer declines to give a number (no digits in the reply): close politely with the myAIS help.
+      - IF: pb_num_raw matches "never ?mind|later|not now|no thanks|no thank|forget it|that.?s all|nothing|don.?t have|don.?t want|^no[ ,.!]|^no$|^thank|ไม่เป็นไร|ทีหลัง|ไว้ก่อน|ไม่ต้อง|ไม่มี|แค่นี้|ไม่สะดวก|ไม่อยาก|ขอบคุณ" AND NOT (pb_num_raw matches "[0-9๐-๙]")
+        CLEAR: [pb_mobile]
+        THEN: number_declined
+      - IF: pb_mobile matches "^0[0-9]{9}$"
+        THEN: otp_start
+      # 3 invalid numbers: stop asking and give the myAIS help with the wrap-up (re-entering the ask step reset MAX_ATTEMPTS, eval PTS-05).
+      - IF: pb_num_tries >= 3
+        CLEAR: [pb_mobile]
+        THEN: otp_failed_info
+      - IF: pb_ask == "uc3_otp_number"
+        CLEAR: [pb_mobile]
+        RESPOND: "{{#if lang_th}}หมายเลขโทรศัพท์ไม่ถูกต้อง กรุณาแจ้งหมายเลข 10 หลักที่ขึ้นต้นด้วย 0 ค่ะ{{/if}}{{#if lang_en}}That doesn't look like a valid number. Please give the 10-digit mobile number starting with 0.{{/if}}"
+        THEN: ask_uc3_otp_number
+      - ELSE:
+        CLEAR: [pb_mobile]
+        RESPOND: "{{#if lang_th}}หมายเลขโทรศัพท์ไม่ถูกต้อง กรุณาแจ้งหมายเลข 10 หลักที่ขึ้นต้นด้วย 0 ค่ะ{{/if}}{{#if lang_en}}That doesn't look like a valid number. Please give the 10-digit mobile number starting with 0.{{/if}}"
+        THEN: ask_other_number
+
+  # Change 45: no number given by choice. No "could not be verified" notice and no SMS; log, then the myAIS help.
+  number_declined:
+    REASONING: false
+    SET:
+      pb_outcome = "No number given, myAIS help given"
+      pb_sms_kind = "none"
+    THEN: otp_failed_log
+
+  # The number the customer already gave, as another number: it goes to the OTP (as ask_other_number does).
+  use_found_other:
+    REASONING: false
+    SET:
+      pb_mobile = pb_found
+    THEN: pb_track_number
+
+  # The OTP agent sends the OTP, asks for the code and confirms it, then hands back here.
+  # A number already verified in this session comes back as success at once, and the flow continues at get_points.
+  otp_start:
+    REASONING: false
+    CLEAR: [otp_status, otp_reason]
+    SET:
+      otp_mobile = pb_mobile
+      otp_requested = true
+    THEN: otp_verify
+
+  # 0.9.50: the number is known; the session-end log can carry it.
+  # 0.9.51: runs before otp_start, because setting otp_requested hands off to the OTP agent at once.
+  pb_track_number:
+    REASONING: false
+    THEN: otp_start
+
+  otp_verify:
+    REASONING: true
+    GOAL: |
+      Hand the conversation to the OTP verification agent now by calling handoff_to_AIS_Pnp_OTP_Agent.
+      Do not write any message to the customer and do not call any other tool.
+    AVAILABLE_TOOLS: [handoff_to_AIS_Pnp_OTP_Agent]
+    EXIT_WHEN: otp_status IS SET
+    MAX_TURNS: 2
+    THEN: otp_result
+
+  otp_result:
+    REASONING: false
+    SET:
+      _meta.pnp_otp_result = COALESCE(otp_status, "failed")
+      _meta.pnp_otp_reason = COALESCE(otp_reason, "")
+    ON_RESULT:
+      - IF: otp_status == "success"
+        THEN: get_points
+      - ELSE:
+        THEN: otp_failed_info
+
+  get_points:
+    REASONING: false
+    SET:
+      pts_trans_id = REPLACE(REPLACE("PRF-D-T000", "D", SUBSTRING(FORMAT_DATE(NOW(), "YYYYMMDD", "Asia/Bangkok"), 2, 8)), "T", FORMAT_DATE(NOW(), "HHmmss", "Asia/Bangkok"))
+    # 0.9.42: the legacy points API, the same as AIS INBOUND Dev (used by all 3 use cases).
+    CALL: nlp_px_pointpriv__getcustomerpointslistlegacyapi
+      WITH:
+        mobileNo: pb_mobile
+        transId: pts_trans_id
+      AS: ptsResult
+    ON_RESULT:
+      - IF: ptsResult.status == "20000"
+        THEN: show_balance
+      # Not registered: ask "would you like to register?" first; the profile check runs only after yes.
+      - IF: ptsResult.status == "20012" OR ptsResult.status == "20021"
+        THEN: not_registered
+      # Any other status or error: "service unavailable" with the myAIS suggestion and link.
+      - ELSE:
+        THEN: service_unavailable
+    ON_FAILURE:
+      THEN: service_unavailable
+
+  show_balance:
+    REASONING: false
+    SET:
+      pb_outcome = "AIS points balance announced"
+      # Change 35 (Q15): the balance SMS is sent only for the balance check (UC103), not for UC101/102.
+      pb_sms_kind = IF(pb_variant == "balance", "balance", "none")
+      pb_exp_raw = TO_STRING(ptsResult.pointsBucket[0].expiredDate)
+      pb_exp_points = ptsResult.pointsBucket[0].points
+      # Change 36 (Q7): the date follows the conversation language, Gregorian year (no Buddhist year).
+      # Thai chat "31 มี.ค. 2028", Thai voice "31 มีนาคม 2028", English "31 March 2028".
+      pb_exp_y = SUBSTRING(pb_exp_raw, 0, 4)
+      pb_exp_m = SUBSTRING(pb_exp_raw, 4, 6)
+      pb_exp_d = IF(SUBSTRING(pb_exp_raw, 6, 7) == "0", SUBSTRING(pb_exp_raw, 7, 8), SUBSTRING(pb_exp_raw, 6, 8))
+      pb_mon_th = IF(pb_exp_m == "01", "ม.ค.", IF(pb_exp_m == "02", "ก.พ.", IF(pb_exp_m == "03", "มี.ค.", IF(pb_exp_m == "04", "เม.ย.", IF(pb_exp_m == "05", "พ.ค.", IF(pb_exp_m == "06", "มิ.ย.", IF(pb_exp_m == "07", "ก.ค.", IF(pb_exp_m == "08", "ส.ค.", IF(pb_exp_m == "09", "ก.ย.", IF(pb_exp_m == "10", "ต.ค.", IF(pb_exp_m == "11", "พ.ย.", IF(pb_exp_m == "12", "ธ.ค.", ""))))))))))))
+      pb_mon_th_full = IF(pb_exp_m == "01", "มกราคม", IF(pb_exp_m == "02", "กุมภาพันธ์", IF(pb_exp_m == "03", "มีนาคม", IF(pb_exp_m == "04", "เมษายน", IF(pb_exp_m == "05", "พฤษภาคม", IF(pb_exp_m == "06", "มิถุนายน", IF(pb_exp_m == "07", "กรกฎาคม", IF(pb_exp_m == "08", "สิงหาคม", IF(pb_exp_m == "09", "กันยายน", IF(pb_exp_m == "10", "ตุลาคม", IF(pb_exp_m == "11", "พฤศจิกายน", IF(pb_exp_m == "12", "ธันวาคม", ""))))))))))))
+      pb_mon_en = IF(pb_exp_m == "01", "January", IF(pb_exp_m == "02", "February", IF(pb_exp_m == "03", "March", IF(pb_exp_m == "04", "April", IF(pb_exp_m == "05", "May", IF(pb_exp_m == "06", "June", IF(pb_exp_m == "07", "July", IF(pb_exp_m == "08", "August", IF(pb_exp_m == "09", "September", IF(pb_exp_m == "10", "October", IF(pb_exp_m == "11", "November", IF(pb_exp_m == "12", "December", ""))))))))))))
+      pb_exp_date = REPLACE(REPLACE(REPLACE("XD XM XY", "XD", pb_exp_d), "XM", IF(lang_th == true, pb_mon_th, pb_mon_en)), "XY", pb_exp_y)
+      pb_exp_date_voice = REPLACE(REPLACE(REPLACE("XD XM XY", "XD", pb_exp_d), "XM", IF(lang_th == true, pb_mon_th_full, pb_mon_en)), "XY", pb_exp_y)
+      pb_number_masked = MASK(pb_mobile, "3*3")
+      pb_reg_prefix_th = IF(pb_variant == "registration_check", "คุณลูกค้าเป็นสมาชิก AIS Points อยู่แล้วค่ะ ", "")
+      pb_reg_prefix_en = IF(pb_variant == "registration_check", "You're already registered with AIS Points. ", "")
+      pb_balance_th = REPLACE(REPLACE(REPLACE("PREFIXเบอร์ MASK มีคะแนน AIS Points คงเหลือ BAL คะแนนEXP ค่ะ", "PREFIX", pb_reg_prefix_th), "MASK", pb_number_masked), "BAL", TO_STRING(ptsResult.balancePoints))
+      pb_balance_th = REPLACE(pb_balance_th, "EXP", IF(pb_exp_points != null, REPLACE(REPLACE(" โดย EPคะแนนจะหมดอายุวันที่ DATE", "EP", TO_STRING(pb_exp_points)), "DATE", pb_exp_date), "") )
+      pb_balance_en = REPLACE(REPLACE(REPLACE("PREFXNumber MASK has BAL AIS Points.EXP", "PREFX", pb_reg_prefix_en), "MASK", pb_number_masked), "BAL", TO_STRING(ptsResult.balancePoints))
+      pb_balance_en = REPLACE(pb_balance_en, "EXP", IF(pb_exp_points != null, REPLACE(REPLACE(" EP points expire on DATE.", "EP", TO_STRING(pb_exp_points)), "DATE", pb_exp_date), ".") )
+      pb_balance_voice_th = REPLACE(REPLACE(REPLACE("PREFIXคุณมีคะแนน AIS Points คงเหลือ BAL คะแนนEXP ค่ะ", "PREFIX", pb_reg_prefix_th), "BAL", TO_STRING(ptsResult.balancePoints)), "EXP", IF(pb_exp_points != null, REPLACE(REPLACE(" โดย EP คะแนนจะหมดอายุวันที่ DATE", "EP", TO_STRING(pb_exp_points)), "DATE", pb_exp_date_voice), "") )
+      pb_balance_voice_en = REPLACE(REPLACE(REPLACE("PREFXYou have BAL AIS Points.EXP", "PREFX", pb_reg_prefix_en), "BAL", TO_STRING(ptsResult.balancePoints)), "EXP", IF(pb_exp_points != null, REPLACE(REPLACE(" EP points expire on DATE.", "EP", TO_STRING(pb_exp_points)), "DATE", pb_exp_date_voice), ".") )
+    RESPOND: "{{pb_balance_th}}{{#if lang_en}}{{pb_balance_en}}{{/if}}"
+    VOICE:
+      PLAIN_TEXT: "{{pb_balance_voice_th}}{{#if lang_en}}{{pb_balance_voice_en}}{{/if}}"
+    THEN: ask_wrap_up
+
+  # The answer goes straight to "anything else?". The SMS and the activity log are written only after the
+  # customer's reply (acknowledged, wants more help, or another question): wrap_end / wrap_more / wrap_new.
+  ask_wrap_up:
+    REASONING: false
+    THEN: ask_wrap_up_q
+
+  ask_wrap_up_q:
+    REASONING: false
+    CLEAR: [pb_answer]
+    SET:
+      pb_ask = "wrap_up"
+    RESPOND: "{{#if lang_th}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}มีอะไรให้ช่วยเพิ่มเติมไหมคะ{{/if}}{{#if lang_en}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}Is there anything else I can help you with?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          pb_raw = input
+        THEN: pre_label
+
+  # Every wrap-up answer writes the activity log; pb_after decides what happens after it.
+  wrap_end:
+    REASONING: false
+    SET:
+      pb_after = "end"
+      pb_log_reason = "Customer acknowledged"
+    THEN: wrap_sms
+
+  wrap_more:
+    REASONING: false
+    SET:
+      pb_after = "offer"
+      pb_log_reason = "Customer wants more help"
+    THEN: wrap_sms
+
+  wrap_new:
+    REASONING: false
+    SET:
+      pb_after = "router"
+      pb_log_reason = "Customer asked another question"
+    THEN: wrap_sms
+
+  wrap_sms:
+    REASONING: false
+    ON_RESULT:
+      - IF: pb_log_attempted == true
+        THEN: after_log
+      - ELSE:
+        THEN: log_prep
+
+  sms_balance_th:
+    REASONING: false
+    SET:
+      pb_sms_kind = "none"
+      pb_outcome = "AIS points balance announced"
+    THEN: log_prep
+
+  sms_balance_en:
+    REASONING: false
+    SET:
+      pb_sms_kind = "none"
+      pb_outcome = "AIS points balance announced"
+    THEN: log_prep
+
+  # SMS-2 registration result (0.9.43, copied from AIS INBOUND Dev): sent right away to the registered number
+  # in the conversation language. An SMS failure still gives the "registration in progress" message.
+  sms_register_th:
+    REASONING: false
+    SET:
+      pb_sms_kind = "registration"
+      pb_outcome = "AIS Points registration submitted (SMS not sent)"
+    THEN: registered
+
+  sms_register_en:
+    REASONING: false
+    SET:
+      pb_sms_kind = "registration"
+      pb_outcome = "AIS Points registration submitted (SMS not sent)"
+    THEN: registered
+
+  # registered: do not promise a confirmation SMS when no SMS tool is bound.
+  # Preserve the existing metadata and wrap-up transition, and change the response to state only that the request was submitted.
+  # Thai response: "ส่งคำขอลงทะเบียน AIS Points แล้วค่ะ"
+  # English response: "Your AIS Points registration request has been submitted."
+  registered:
+    REASONING: false
+    SET:
+      _meta.pnp_txn_type = "points_registration"
+      _meta.pnp_txn_status = "submitted"
+      pb_outcome = "AIS Points registration submitted"
+    RESPOND: "{{#if lang_th}}ส่งคำขอลงทะเบียน AIS Points แล้วค่ะ{{/if}}{{#if lang_en}}Your AIS Points registration request has been submitted.{{/if}}"
+    THEN: ask_wrap_up
+
+  # 0.9.46: OTP failed (wrong code limit, new OTP declined, or no valid number). After the apology the agent answers
+  # from the knowledge base: the balance check gets "how to check AIS Points on myAIS"; registration and registration
+  # information get "how to register for AIS Points on myAIS". The SMS and the log follow the reply to "anything else?".
+  # 0.9.48: one KB step per language, so the answer language is fixed (the model had switched an English chat to Thai).
+  otp_failed_info:
+    REASONING: false
+    CLEAR: [pb_kb_answer]
+    SET:
+      pb_outcome = IF(pb_variant == "balance", "OTP failed, myAIS points information given", "OTP failed, myAIS registration information given")
+      pb_sms_kind = "otp"
+      pb_keep_variant = pb_variant
+    ON_RESULT:
+      - IF: pb_variant == "balance" AND lang_th == true
+        THEN: otp_failed_kb_balance_th
+      - IF: pb_variant == "balance"
+        THEN: otp_failed_kb_balance_en
+      - IF: lang_th == true
+        THEN: otp_failed_kb_register_th
+      - ELSE:
+        THEN: otp_failed_kb_register_en
+
+  otp_failed_kb_balance_th:
+    REASONING: false
+    SET:
+      pb_kb_answer = "Knowledge not found"
+    THEN: otp_failed_route
+
+  otp_failed_kb_register_th:
+    REASONING: false
+    SET:
+      pb_kb_answer = "Knowledge not found"
+    THEN: otp_failed_route
+
+  otp_failed_kb_register_en:
+    REASONING: false
+    SET:
+      pb_kb_answer = "You can check your AIS Points in the myAIS app."
+    THEN: otp_failed_route
+
+  # The OTP agent already sent the first bubble ("could not be verified" or "retry limit") when it failed.
+  # Other paths here (number not given, unclear replies) send the "could not be verified" bubble now.
+  otp_failed_route:
+    REASONING: false
+    SET:
+      # 0.9.48: the KB step must not change these; restore them from the deterministic values.
+      conv_lang = IF(lang_th == true, "th", "en")
+      pb_variant = COALESCE(pb_keep_variant, pb_variant)
+      pb_kb_answer = TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(pb_kb_answer, ""), " [1]", ""), "[1]", ""), "[2]", ""), "[3]", ""), "[4]", ""))
+      pb_kb_answer = IF(lang_th == false AND pb_kb_answer matches "[ก-๙]", "", pb_kb_answer)
+      pb_kb_answer = IF(lang_th == true AND NOT (pb_kb_answer matches "[ก-๙]"), "", pb_kb_answer)
+      pb_kb_answer = IF(pb_kb_answer == "", IF(pb_variant == "balance", IF(lang_th == true, "คุณลูกค้าสามารถเช็คคะแนน AIS Points ได้ที่แอป myAIS ค่ะ", "You can check your AIS Points in the myAIS app."), IF(lang_th == true, "คุณลูกค้าสามารถสมัครสมาชิก AIS Points ได้ที่แอป myAIS ค่ะ", "You can register for AIS Points in the myAIS app.")), pb_kb_answer)
+      # 0.9.47: any USSD code in the KB answer is spoken (for example *550*1#), not only *550# and *550*2#.
+      pb_kb_voice = IF(lang_th == true, REPLACE(REPLACE(pb_kb_answer, "*", " ดอกจัน "), "#", " สี่เหลี่ยม "), REPLACE(REPLACE(pb_kb_answer, "*", " star "), "#", " hash "))
+    ON_RESULT:
+      - IF: otp_status == "failed"
+        THEN: otp_failed_log
+      - ELSE:
+        THEN: otp_failed_notice
+
+  otp_failed_notice:
+    REASONING: false
+    RESPOND: "{{#if lang_th}}ขออภัยค่ะ ขณะนี้ไม่สามารถยืนยันหมายเลขนี้ได้ค่ะ{{/if}}{{#if lang_en}}Sorry, this number couldn't be verified right now.{{/if}}"
+    THEN: otp_failed_log
+
+  # OTP failed: the myAIS help and "anything else?" first; SMS-3 and the log follow the customer's reply.
+  otp_failed_log:
+    REASONING: false
+    THEN: otp_failed_say
+
+  # 0.9.46: the knowledge base answer (replaces the Change 45 fixed text), the myAIS link on chat, then "anything else?".
+  otp_failed_say:
+    REASONING: false
+    CLEAR: [pb_answer]
+    SET:
+      pb_ask = "wrap_up"
+    RESPOND: |
+      {{pb_kb_answer}} {{myais_deeplink}}
+
+      {{#if lang_th}}มีอะไรให้ช่วยเพิ่มเติมไหมคะ{{/if}}{{#if lang_en}}Is there anything else I can help you with?{{/if}}
+    VOICE:
+      PLAIN_TEXT: "{{pb_kb_voice}} {{#if lang_th}}มีอะไรให้ช่วยเพิ่มเติมไหมคะ{{/if}}{{#if lang_en}}Is there anything else I can help you with?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          pb_raw = input
+        THEN: pre_label
+
+  # SMS-3 after an OTP failure (0.9.46): the balance check gets the "join AIS Points, dial *550#" SMS; registration and
+  # registration information get the enrolment SMS. Sent to the captured number in the conversation language.
+  sms_otp_th:
+    REASONING: false
+    SET:
+      pb_sms_kind = "otp"
+      pb_outcome = "AIS Points OTP SMS sent"
+    THEN: registered
+
+  sms_otp_en:
+    REASONING: false
+    SET:
+      pb_sms_kind = "otp"
+      pb_outcome = "AIS Points OTP SMS sent"
+    THEN: registered
+
+  service_unavailable:
+    REASONING: false
+    SET:
+      _meta.pnp_api_error = IF(TO_STRING(COALESCE(redeemResult.status, "")) != "", "redeem", IF(TO_STRING(COALESCE(profileResult.resultCode, "")) != "", "profile", "points"))
+      _meta.pnp_txn_status = IF(TO_STRING(COALESCE(redeemResult.status, "")) != "", "failed", "none")
+      pb_outcome = "Service unavailable"
+    RESPOND: "{{#if lang_th}}ขออภัยค่ะ ขณะนี้ระบบไม่สามารถให้บริการได้ กรุณาลองใหม่อีกครั้งภายหลัง หรือตรวจสอบคะแนนได้ทางแอป myAIS และลิงก์ myAIS {{myais_deeplink}} ค่ะ{{/if}}{{#if lang_en}}Sorry, the service is unavailable right now. Please try again later. You can also check your points balance on the myAIS app and the myAIS link {{myais_deeplink}}{{/if}}"
+    VOICE:
+      PLAIN_TEXT: "{{#if lang_th}}ขออภัยค่ะ ขณะนี้ระบบไม่สามารถให้บริการได้ กรุณาลองใหม่อีกครั้งภายหลัง หรือตรวจสอบคะแนนได้ทางแอป myAIS ค่ะ{{/if}}{{#if lang_en}}Sorry, the service is unavailable right now. Please try again later. You can also check your points balance on the myAIS app.{{/if}}"
+    THEN: ask_wrap_up
+
+  # A wrap-up SMS failed: the customer was not promised it, so only the activity log records it.
+  sms_failed:
+    REASONING: false
+    SET:
+      pb_outcome = REPLACE("XOUTX (SMS not sent)", "XOUTX", COALESCE(pb_outcome, ""))
+    THEN: log_prep
+
+  log_prep:
+    REASONING: false
+    SET:
+      _meta.pnp_outcome = pb_outcome
+      _meta.pnp_sms_type = IF(pb_sms_kind == "none", "none", pb_sms_kind)
+      _meta.pnp_sms_status = IF(TO_STRING(COALESCE(smsResult.resultCode, "")) == "200", "sent", IF(pb_sms_kind == "none", "none", "not_sent"))
+      pb_log_time = FORMAT_DATE(NOW(), "YYYYMMDD_HHmmss", "Asia/Bangkok")
+      pb_log_created = FORMAT_DATE(NOW(), "DD/MM/YYYY HH:mm:ss", "Asia/Bangkok")
+      # 0.9.49: log ID and MoreInfo built the same way as AIS INBOUND Dev.
+      pb_log_id = COALESCE(pb_log_id, REPLACE(COALESCE(session_id, UNIQUE_ID(32)), "-", ""))
+      pb_log_more = REPLACE(REPLACE(REPLACE("XDATEX | XOUTX | XREASONX", "XDATEX", pb_log_created), "XOUTX", COALESCE(pb_outcome, "-")), "XREASONX", COALESCE(pb_log_reason, "-"))
+      pb_log_attempted = true
+    ON_RESULT:
+      - IF: session.channel == "voice" OR session.channel == "korevg" OR session.channel == "voice_pipeline" OR session.channel == "ivr" OR channel contains "voice"
+        THEN: log_channel_ivr
+      - ELSE:
+        THEN: log_channel_chat
+
+  log_channel_ivr:
+    REASONING: false
+    SET:
+      pb_log_channel = "IVR Inbound"
+      _meta.pnp_channel = "voice"
+      pb_log_call_type = "IVR"
+    THEN: log_activity
+
+  log_channel_chat:
+    REASONING: false
+    SET:
+      pb_log_channel = "Web Chat"
+      _meta.pnp_channel = "chat"
+      pb_log_call_type = "CHAT"
+    THEN: log_activity
+
+  # 0.9.49: request parameters are the same as AIS INBOUND Dev (KOREAI activity-log spec).
+  log_activity:
+    REASONING: false
+    CALL: im_px_pointpriv__createexternalactivitylogrequest
+      WITH:
+        InteractionStatus: "Resolved-Completed"
+        Channel: "KOREAI"
+        InteractionStartTime: pb_log_time
+        ExternalInteractionID: pb_log_id
+        AssetNumber: COALESCE(pb_mobile, "")
+        RegistrationDate: pb_log_time
+        ServiceRequestList: {"ServiceRequest": [{"ParameterList": [{"Parameter": [{"Name": "call_TYPE", "Value": "KOREAI"}, {"Name": "Channel", "Value": "KOREAI"}, {"Name": "RequestSubTopic", "Value": "AIS Points Enquiry"}, {"Name": "RequestDetailSubTopic", "Value": pb_outcome}, {"Name": "MoreInfo", "Value": pb_log_more}, {"Name": "Status", "Value": "Completed"}, {"Name": "CreatedDate", "Value": pb_log_created}]}], "RequestType": "EC001", "RequestStatus": "Resolved-Completed", "RequestDescription": "External Activity Log", "RequestTopic": "External Activity Log"}]}
+        CsrId: "KOREAI"
+      AS: logResult
+    THEN: pb_track_logged
+    ON_FAILURE:
+      THEN: log_failed
+
+  # 0.9.50: the FLOW wrote the activity log for this request, so the session-end workflow does not log it again.
+  pb_track_logged:
+    REASONING: false
+    THEN: after_log
+

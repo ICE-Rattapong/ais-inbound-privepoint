@@ -1,12 +1,78 @@
 AGENT: AIS_Pnp_OTP_Agent
-DESCRIPTION: "Draft only. OTP verification and tool integration are not implemented."
-GOAL: "Verify the customer's mobile number according to the approved SOP."
+VERSION: "0.1.0"
+DESCRIPTION: "OTP send and verification handoff agent."
+GOAL: "Send OTP to the requested mobile number and verify it without guessing backend contracts."
+LANGUAGE: "th"
+
+TOOLS:
+  gsso_px_pointpriv__sendotpviasmsoremail(sendOneTimePW?: object, X-Client-Id?: string, X-Request-Id?: string) -> object
+  gsso_px_pointpriv__confirmonetimepassword(X-Client-Id?: string, confirmOneTimePW?: object, X-Request-Id?: string) -> object
+
+MEMORY:
+  session:
+    - otp_status
+    - otp_reason
+    - otp_verified_list
+    - otp_mobile
+    - otp_code
+    - otp_transaction_id
+    - otp_prompt
+    - conv_lang
 
 FLOW:
-  entry_point: pending_implementation
+  entry_point: send_otp
   steps:
-    - pending_implementation
+    - send_otp
+    - ask_otp_code
+    - otp_confirmation
 
-  pending_implementation:
+  send_otp:
     REASONING: false
-    THEN: COMPLETE
+    SET:
+      otp_msisdn = IF(TO_STRING(otp_mobile) matches "^66[0-9]{11}$", TO_STRING(otp_mobile), REPLACE(TO_STRING(otp_mobile), "^0([0-9]{9})$", "66$1"))
+    CALL: gsso_px_pointpriv__sendotpviasmsoremail
+      WITH:
+        sendOneTimePW: {"SendOneTimePWRequest": {"sendOneTimePW": {"msisdn": otp_msisdn, "emailAddr": "", "otpChannel": "sms", "service": "IVRACC", "accountType": "all", "lifeTimeoutMins": "15", "waitDR": "false", "otpDigit": "4", "refDigit": "4"}}}
+      AS: otpSendResult
+    ON_RESULT:
+      - IF: otpSendResult.sendOneTimePWResponse.isSuccess == "true" OR otpSendResult.sendOneTimePWResponse.code == "2000"
+        SET:
+          otp_transaction_id = COALESCE(otpSendResult.sendOneTimePWResponse.transactionID, otpSendResult.transactionID, "")
+        THEN: ask_otp_code
+      - ELSE:
+        SET:
+          otp_status = "failed"
+          otp_reason = "otp_send_failed"
+        THEN: COMPLETE
+
+  ask_otp_code:
+    REASONING: false
+    SET:
+      otp_prompt = IF(conv_lang == "en", "Please enter the OTP code sent to your mobile number.", "รบกวนแจ้งรหัส OTP ที่ส่งไปยังหมายเลขโทรศัพท์ค่ะ")
+    RESPOND: "{{otp_prompt}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          otp_code = input
+        THEN: otp_confirmation
+
+  otp_confirmation:
+    REASONING: false
+    SET:
+      otp_code = REGEX_REPLACE(TO_STRING(otp_code), "[^0-9]", "")
+    CALL: gsso_px_pointpriv__confirmonetimepassword
+      WITH:
+        confirmOneTimePW: {"ConfirmOneTimePWRequest": {"confirmOneTimePW": {"msisdn": otp_msisdn, "emailAddr": "", "pwd": otp_code, "transactionID": otp_transaction_id, "service": "IVRACC"}}}
+      AS: otpConfirmResult
+    ON_RESULT:
+      - IF: otpConfirmResult.status == "success" OR otpConfirmResult.resultCode == "200" OR otpConfirmResult.responseCode == "2000" OR otpConfirmResult.confirmOneTimePWResponse.isSuccess == "true" OR otpConfirmResult.confirmOneTimePWResponse.code == "2000"
+        SET:
+          otp_status = "success"
+          otp_reason = "otp_verified"
+          otp_verified_list = otp_msisdn
+        THEN: COMPLETE
+      - ELSE:
+        SET:
+          otp_status = "failed"
+          otp_reason = "otp_verification_failed"
+        THEN: COMPLETE

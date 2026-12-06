@@ -17,16 +17,23 @@ HANDOFF:
     PRIORITY: 1
     CONTEXT:
       history: full
+      verified_msisdn: ${session.verified_msisdn}
     EXPECT_RETURN: false
   - TO: AIS_PnP_Rewards_Privileges
     WHEN: intent.category == "rewards_privileges_request"
     PRIORITY: 5
     CONTEXT:
       history: full
+      verified_msisdn: ${session.verified_msisdn}
     EXPECT_RETURN: false
   - TO: AIS_PnP_Points_Account
     WHEN: true
     PRIORITY: 10
     CONTEXT:
+      pass: [verified_msisdn]
       history: full
     EXPECT_RETURN: false
+
+MEMORY:
+  session:
+    - verified_msisdn
