@@ -2,6 +2,8 @@
 
 Status: v0.2.0 working draft, updated and compiled in Artemis with warnings, not published or deployed. Points-transfer clarification remains broken. Source: [Point and Privilege SOP](../sop/Point_and_Prive_SOP.md), sections 6, 8, 9 and 11.
 
+On 2026-12-14, the Artemis working draft was updated to hand membership, eligibility, business-condition and T&C questions to Points Account. It compiled with warnings and was read back; the existing Studio session still used the previous Rewards instructions, so the new handoff has not been verified at runtime. The local ABL is not synchronized with this platform draft.
+
 ABL: [AIS_PnP_Rewards_Privileges.agent.abl](abl/workflows/AIS_PnP_Rewards_Privileges.agent.abl).
 
 ## Responsibilities

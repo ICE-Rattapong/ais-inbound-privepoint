@@ -10,7 +10,9 @@ This document records verified platform changes and their evidence. It is a poin
 
 ## Agent Status
 
-On 2026-12-04, the five agents below were created as incomplete drafts without Arch AI. Points Account was later updated directly through Artemis CLI; its working copy was read back and matched the linked local file. These drafts are not ready for use: the other specialist flows remain placeholders, Points Account implements only an untested UC101 fallback, and the router lacks complete SOP routing and channel-context handling. Do not publish, deploy, or use these drafts for customer interactions.
+On 2026-12-14, the project inventory contained the five main agents below and `AIS_Profile_Check_Test`. The standalone profile test remains on the platform; profile eligibility checking is already part of the Points Account working draft. The inventory and handoff review do not establish whether external callers or published versions depend on an agent.
+
+On 2026-12-04, the five agents below were created as incomplete drafts without Arch AI. Points Account was later updated directly through Artemis CLI; its working copy was read back and matched the linked local file. At that time, the other specialist flows were placeholders, Points Account implemented only an untested UC101 fallback, and the router lacked complete SOP routing and channel-context handling. The table and initial validation below are historical, not a current deployment-readiness assessment.
 
 | SOP agent name | Local ABL draft | Platform agent ID | Active version |
 | --- | --- | --- | --- |
@@ -33,9 +35,11 @@ All five initial files and the Points Account UC101 draft passed the CLI MCP's l
 
 ## Recorded Changes
 
+- 2026-12-14: Updated and compiled the Points Account and Rewards working drafts for UC101 membership information and follow-up registration. Source readback matched the submitted drafts apart from trailing newlines; compilation reported warnings. A new Studio session reached Points Account, exercised the no-number/decline path, and observed test bypass, points status `20012`, a registration offer and decline without profile or registration calls. Other branches remain untested. A subsequent correction to suppress internal KB labels was compiled but not runtime-verified. The existing verified-number default and test OTP bypass were retained at the user's request; they are not production-ready. No publication or deployment was performed. Local ABL files were not synchronized.
 - 2026-12-03: Deleted `AIS_Chat_Inbound_Router` and `AIS_Inbound_Supervisor` from the target project at the user's request. Artemis CLI subsequently reported no agents.
 - 2026-12-04: Created the five draft agents listed above through Artemis CLI MCP and verified their source readback. No tools were created or imported, and no agent version was published or deployed as part of this work.
 - 2026-12-04: Updated the Points Account working copy to the UC101 local draft through Artemis CLI and verified source readback. The platform lists a new draft snapshot `draft-1796377535405-83a75244` (`01a24071-e3b0-7a26-adff-82bbd0d4d4c6`); the previous draft snapshot remains. No version was published and no deployment was performed as part of this update.
+- 2026-12-14: With user approval, deleted `AIS_PnP_Product_Information`, `AIS_PnP_Register_Point`, `AIS_Pnp_OTP_Isolated_Test`, and `AIS_Points_Registration_101` from the target project. The CLI inventory afterward showed the five main agents and `AIS_Profile_Check_Test`. The Points Account working draft already calls the profile API and checks registration eligibility; the standalone test's developer-facing diagnostic output was not added to it. No agent source was updated, published, or deployed in this deletion.
 
 ## Future Change Records
 

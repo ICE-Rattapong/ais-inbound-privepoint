@@ -1,5 +1,7 @@
 # AIS: AIS Points Information & Business Conditions (Use Case 101) Standard Operating Procedure
 
+> Historical design: the user-provided UC101 flow on 2026-12-14 also includes membership lookup and a consented registration path. It supersedes this document's UC101-only boundary below for the current Artemis working draft. The complete revised SOP and test evidence remain to be reconciled.
+
 **Document:** AIS PnP SOP, use case 101, AIS Points program information and business conditions
 **Domain:** Telecommunications, loyalty programme (AIS Points)
 **Purpose:** Source document for building the AIS Points program information and T&C inquiry flow with Arch (agent platform MCP)

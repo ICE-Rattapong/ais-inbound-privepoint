@@ -2,6 +2,12 @@
 
 Status: Working draft, compiled with warnings, not published or deployed. Source: [Point and Privilege SOP](../sop/Point_and_Prive_SOP.md), sections 3-6, 9-11.
 
+On 2026-12-14, the Artemis working draft was updated for the user-provided UC101 diagram: membership information is retrieved from the KB, followed by number selection and a points lookup. For this information flow, a non-member is asked for consent before profile lookup and registration. Unknown `4xxxx` profile results fall back to service unavailable for this flow rather than asserting non-AIS. The existing verified-number and test OTP-bypass behavior was retained as requested; neither is production-ready.
+
+In one new Studio session, information and the no-number/decline path reached the wrap-up. A test-number lookup used `test_bypass`, called the points API, received `20012` and asked for registration confirmation. Declining proceeded to wrap-up without a profile or registration call. This is a test API response, not independent proof of membership status. The preceding prompt said an OTP would be sent even though the test bypass skipped it. The customer-visible answer also exposed an internal KB label, so the draft's KB instructions were adjusted and compiled again; that last correction is not runtime-verified. Existing-member and OTP failure branches remain untested. Compilation reported warnings. The local ABL is not synchronized with this platform draft.
+
+With explicit customer approval, a later attempt in that same session used the test bypass, received points status `20012`, obtained registration confirmation, and called the profile and registration APIs. The profile returned `20000` and the registration API returned `20000`/`SUCCESS`; the agent said registration was in progress and to wait for SMS. Final membership activation and SMS delivery were not verified.
+
 ## Responsibilities
 
 - Handle points balance and expiry, membership registration, registration information, greetings, and requests outside the agent's scope as described in the SOP.
@@ -37,6 +43,8 @@ A live probe with the test number returned the result at the top level (`resultC
 ## Check Customer Profile before the registration question (v0.6.0, applied to the platform)
 
 Merged from the `AIS_Points_Registration_101` test agent after per-branch tests without OTP (see `agents/points-registration/tests/registration_test_cases.md`). The test lines and the OTP bypass were not carried over, and the `REG_TEST_OTP_BYPASS_NUMBERS` config variable was deleted.
+
+On 2026-12-14, platform source review confirmed that this draft already calls the profile API and uses the result for eligibility. `AIS_Profile_Check_Test` remains a separate developer diagnostic; its test-only prompts and field display are not part of the customer-facing flow. The merged non-member path still requires end-to-end testing, and the `40401` interpretation remains unresolved.
 
 - Points `20012`/`20021` (not a member), or subscription "no data" → `check_profile` calls `atn_px_pointpriv__getsubscriptionprofilebymobileorsim` (`IVRACC`, session ID as `correlationId`). Only the code, state and category are kept; the raw profile is cleared.
 - `4xxxx` → `join_ais`: "เบอร์ … ไม่ใช่เบอร์ AIS ค่ะ ขอเชิญคุณลูกค้าร่วมเป็นลูกค้า AIS …" → "anything else?".
