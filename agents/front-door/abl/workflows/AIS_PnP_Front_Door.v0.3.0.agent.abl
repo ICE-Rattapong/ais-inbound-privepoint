@@ -1,0 +1,38 @@
+SUPERVISOR: AIS_PnP_Front_Door
+VERSION: "0.3.0"
+DESCRIPTION: "Local draft. Routing, input availability and channel context require verification; do not deploy."
+GOAL: "Route AIS Points and privileges requests to the appropriate specialist without answering directly."
+
+BEHAVIOR:
+  ROLE: router
+
+INTENTS:
+  human_agent_request: "The customer asks to speak to a person."
+  pnp_problem_request: "The customer reports an AIS Points problem, complaint, or a problem with delivery of a redeemed reward (not received, damaged, returned), including inability to check points. Asking about Food Delivery or Premium Delivery offers is not a problem."
+  product_information_request: "The customer asks what can be redeemed, how many points it costs, the myAIS link, or wants to redeem, for these AIS Points categories: AIS Package, Premium Delivery, Entertainment, Food Delivery (Grab, LINE MAN, food discounts), Lucky Draw, LINE Sticker, electric appliances, or transferring points in or out (for example from a bank). 'Delivery' in Food Delivery or Premium Delivery is an offer category, not a delivery problem."
+  rewards_privileges_request: "The customer asks about other offers, rewards, privileges or programme rules not covered by product_information_request."
+  registration_request: "The customer wants to register or sign up for AIS Points membership. This is not a request for registration information, eligibility, terms, or help with a registration problem."
+  any_request: "The customer asks about balance, AIS Points registration information, another AIS service, or greets the assistant."
+
+HANDOFF:
+  - TO: AIS_PnP_Problems
+    WHEN: (session.channel == "web_debug" OR session.channel == "chat" OR session.channel == "voice" OR session.channel == "voice_gateway" OR session.channel == "telephony") AND (intent.category == "human_agent_request" OR intent.category == "pnp_problem_request" OR ((intent.category == "rewards_privileges_request" OR intent.category == "product_information_request") AND input matches "(?i).*(parcel|tracking|พัสดุ|ตีกลับ|ชำรุด|ยังไม่ได้รับ|not received).*") OR (intent.category == "rewards_privileges_request" AND input matches "(?i).*(parcel|deliver|tracking|พัสดุ|จัดส่ง|ตีกลับ|ชำรุด|ยังไม่ได้รับ).*" AND NOT (input matches "(?i).*(food|grab|line ?man|อาหาร|sticker|สติกเกอร์|package|แพ็กเกจ|แพ็คเกจ|entertain|บันเทิง|lucky|ลุ้น|ชิงโชค|appliance|เครื่องใช้ไฟฟ้า|premium delivery|transfer point|โอนพอยท์|โอนคะแนน|โอนแต้ม).*")))
+    CONTEXT:
+      history: full
+    EXPECT_RETURN: false
+  - TO: AIS_PnP_Rewards_Privileges
+    WHEN: (session.channel == "web_debug" OR session.channel == "chat" OR session.channel == "voice" OR session.channel == "voice_gateway" OR session.channel == "telephony") AND (intent.category == "product_information_request" OR intent.category == "rewards_privileges_request") AND NOT (input matches "(?i).*(parcel|tracking|พัสดุ|ตีกลับ|ชำรุด|ยังไม่ได้รับ|not received).*") AND (intent.category == "product_information_request" OR NOT (input matches "(?i).*(parcel|deliver|tracking|พัสดุ|จัดส่ง|ตีกลับ|ชำรุด|ยังไม่ได้รับ).*") OR input matches "(?i).*(food|grab|line ?man|อาหาร|sticker|สติกเกอร์|package|แพ็กเกจ|แพ็คเกจ|entertain|บันเทิง|lucky|ลุ้น|ชิงโชค|appliance|เครื่องใช้ไฟฟ้า|premium delivery|transfer point|โอนพอยท์|โอนคะแนน|โอนแต้ม).*")
+    CONTEXT:
+      history: full
+    EXPECT_RETURN: false
+  - TO: AIS_PnP_Points_Account
+    WHEN: (session.channel == "web_debug" OR session.channel == "chat" OR session.channel == "voice" OR session.channel == "voice_gateway" OR session.channel == "telephony") AND intent.category != "human_agent_request" AND intent.category != "pnp_problem_request" AND intent.category != "rewards_privileges_request" AND intent.category != "product_information_request"
+    CONTEXT:
+      history: full
+    EXPECT_RETURN: false
+
+MEMORY:
+  session:
+    - name: verified_msisdn
+      type: string
+      READONLY: true

@@ -165,6 +165,10 @@ MEMORY:
     - name: pb_sub_state
       type: string
       MODEL_VISIBLE: false
+    - name: verified_msisdn
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
 
 
 # OTP verification runs in AIS_Pnp_OTP_Agent, which hands back otp_status, otp_reason, otp_verified_mobile and otp_verified_at.
@@ -810,6 +814,10 @@ FLOW:
         SET:
           pb_own_raw = current_verified_number
         THEN: own_prep2
+      - IF: session.channel != "voice" AND TO_STRING(COALESCE(verified_msisdn, session.verified_msisdn, "")) matches "^0[0-9]{9}$"
+        SET:
+          pb_own_raw = TO_STRING(COALESCE(verified_msisdn, session.verified_msisdn, ""))
+        THEN: own_prep2
       - ELSE:
         SET:
           pb_own_raw = ""
@@ -821,20 +829,24 @@ FLOW:
       pb_own_num = REGEX_REPLACE(REGEX_REPLACE(pb_own_raw, "[^0-9]", ""), "^66([0-9]{9})$", "0$1")
       pb_own_masked = MASK(pb_own_num, "3*3")
     ON_RESULT:
-      - IF: pb_variant != "registration_check" AND pb_variant != "registration_info" AND pb_own_num matches "^0[0-9]{9}$"
+      - IF: pb_variant != "registration_check" AND pb_variant != "registration_info" AND pb_variant != "campaign_redeem" AND pb_own_num matches "^0[0-9]{9}$"
         SET:
           pb_own_q = true
           pb_no_found = false
           pb_has_found = false
         THEN: ask_number_choice
-      - IF: pb_variant != "registration_check" AND pb_variant != "registration_info"
+      - IF: pb_variant == "campaign_redeem" AND pb_own_num matches "^0[0-9]{9}$"
+        SET:
+          pb_own_q = true
+          pb_no_found = false
+          pb_has_found = false
+        THEN: ask_number_choice
+      - ELSE:
         SET:
           pb_own_q = false
           pb_no_found = true
           pb_has_found = false
         THEN: ask_number_choice
-      - ELSE:
-        THEN: number_entry
 
   # Scans pb_raw (the first message) for a 10-digit mobile number. A number already given skips "do you have a number?";
   # "current or another number?" is still asked, because only the current number skips the OTP.
@@ -859,7 +871,7 @@ FLOW:
   scan_found:
     REASONING: false
     SET:
-      pb_scan_text = REGEX_REPLACE(REGEX_REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(TO_STRING(COALESCE(pb_raw, ""))), "๐", "0"), "๑", "1"), "๒", "2"), "๓", "3"), "๔", "4"), "๕", "5"), "๖", "6"), "๗", "7"), "๘", "8"), "เก้า", "9"), "zero", "0"), "one", "1"), "two", "2"), "three", "3"), "four", "4"), "five", "5"), "six", "6"), "seven", "7"), "eight", "8"), "nine", "9"), "+66", "0"), " ", ""), "-", "")
+      pb_scan_text = REGEX_REPLACE(REGEX_REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(pb_scan_text), "phone", " "), "ศูนย์", "0"), "หนึ่ง", "1"), "สอง", "2"), "สาม", "3"), "สี่", "4"), "ห้า", "5"), "หก", "6"), "เจ็ด", "7"), "แปด", "8"), "เก้า", "9"), "zero", "0"), "one", "1"), "two", "2"), "three", "3"), "four", "4"), "five", "5"), "six", "6"), "seven", "7"), "eight", "8"), "nine", "9"), "+66", "0"), " ", ""), "-", "")
       pb_scan_spoken = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(pb_scan_text), "phone", " "), "ศูนย์", "0"), "หนึ่ง", "1"), "สอง", "2"), "สาม", "3"), "สี่", "4"), "ห้า", "5"), "หก", "6"), "เจ็ด", "7"), "แปด", "8"), "เก้า", "9"), "zero", "0"), "one", "1"), "two", "2"), "three", "3"), "four", "4"), "five", "5"), "six", "6"), "seven", "7"), "eight", "8"), "nine", "9"), "+66", "0"), " ", ""), "-", "")
       pb_found = COALESCE(REGEX_EXTRACT(pb_scan_text, "0[0-9]{9}"), REGEX_EXTRACT(pb_scan_spoken, "0[0-9]{9}"), COALESCE(pb_found, ""))
       pb_found_masked = MASK(pb_found, "3*3")
@@ -1046,7 +1058,7 @@ FLOW:
       At "wrap_up", any other question or request, even off-topic (for example "what's the weather today?", "วันนี้อากาศเป็นยังไง"), is "new_question".
       At any question, if the message reports a problem or complaint with AIS Points, a redeem, a privilege, a code, a campaign or
       a premium delivery or parcel instead of answering (for example "แลกของรางวัลแล้วคะแนนถูกหักแต่ไม่ได้ของ", "แลกสิทธิ์แล้วไม่ได้รหัส",
-      "พัสดุยังไม่มา", "I redeemed points but did not get the package", "my parcel has not arrived"), set pb_answer to "problem".
+      "พัสดุยังไม่มา", "I redeemed points but did not get get the package", "my parcel has not arrived"), set pb_answer to "problem".
       If the message does not answer the question, set pb_answer to "unclear".
     AVAILABLE_TOOLS: []
     EXIT_WHEN: pb_answer IS SET
@@ -1056,7 +1068,7 @@ FLOW:
   route_reply:
     REASONING: false
     ON_RESULT:
-      - IF: pb_answer == "problem"
+           - IF: pb_answer == "problem"
         THEN: reply_problem
       # Use case 3 (registration information): yes -> the number, then the points API; no -> "interested in registering?".
       - IF: pb_ask == "has_number" AND pb_uc3 == true AND (pb_answer == "yes" OR pb_answer == "yes_current" OR pb_answer == "yes_other")
@@ -1145,13 +1157,18 @@ FLOW:
       - ELSE:
         THEN: otp_failed_info
 
-  # 0.4.0: "current number" skips the OTP only when this session verified it by OTP in the last 10 minutes.
+  # 0.4.0: current number may come from OTP cache or chat Front Door verified_msisdn.
+  # Voice ANI is not trusted; every unverified/typed number goes through OTP.
   own_number:
     REASONING: false
     ON_RESULT:
       - IF: current_verified_number IS SET AND current_verified_number matches "^0[0-9]{9}$" AND current_verified_session_id IS SET AND session_id IS SET AND current_verified_session_id == session_id AND current_verified_at IS SET AND timestamp(current_verified_at) <= timestamp(NOW()) AND timestamp(current_verified_at) + duration("600s") > timestamp(NOW())
         SET:
           pb_own_raw = current_verified_number
+        THEN: own_number_check
+      - IF: session.channel != "voice" AND TO_STRING(COALESCE(verified_msisdn, session.verified_msisdn, "")) matches "^0[0-9]{9}$"
+        SET:
+          pb_own_raw = TO_STRING(COALESCE(verified_msisdn, session.verified_msisdn, ""))
         THEN: own_number_check
       - ELSE:
         SET:
@@ -1204,7 +1221,7 @@ FLOW:
       pb_num_tries = ADD(COALESCE(pb_num_tries, 0), 1)
       pb_num_text = REGEX_REPLACE(REGEX_REPLACE(REPLACE(TRIM(pb_mobile), "+66", "0"), "([0-9])[ -]+([0-9])", "$1$2"), "([0-9])[ -]+([0-9])", "$1$2")
       pb_num_spoken = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(pb_mobile)), "phone", " "), "ศูนย์", "0"), "หนึ่ง", "1"), "สอง", "2"), "สาม", "3"), "สี่", "4"), "ห้า", "5"), "หก", "6"), "เจ็ด", "7"), "แปด", "8"), "เก้า", "9"), "zero", "0"), "one", "1"), "two", "2"), "three", "3"), "four", "4"), "five", "5"), "six", "6"), "seven", "7"), "eight", "8"), "nine", "9"), "+66", "0"), " ", ""), "-", "")
-      pb_mobile = COALESCE(REGEX_EXTRACT(pb_num_text, "0[0-9]{9}"), REGEX_EXTRACT(pb_num_spoken, "0[0-9]{9}"), REGEX_EXTRACT(pb_num_text, "[0-9]{9,}"), pb_num_spoken)
+      pb_mobile = COALESCE(REGEX_EXTRACT(pb_num_text, "0[0-9]{9}"), REGEX_EXTRACT(pb_num_spoken, "0[0-9]{9}"), COALESCE(pb_mobile, ""))
     ON_RESULT:
       - IF: pb_num_raw matches "never ?mind|later|not now|no thanks|no thank|forget it|that.?s all|nothing|don.?t have|don.?t want|^no[ ,.!]|^no$|^thank|ไม่เป็นไร|ทีหลัง|ไว้ก่อน|ไม่ต้อง|ไม่มี|แค่นี้|ไม่สะดวก|ไม่อยาก|ขอบคุณ" AND NOT (pb_num_raw matches "[0-9๐-๙]")
         CLEAR: [pb_mobile]
