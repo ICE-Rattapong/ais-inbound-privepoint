@@ -1,5 +1,5 @@
 AGENT: AIS_PnP_Problems
-VERSION: "0.1.5"
+VERSION: "0.1.0"
 DESCRIPTION: "AIS PnP problems agent: AIS Points, redeem, code, campaign and premium delivery problems (flows 20X, SOP section 7), in Thai and English."
 
 # Flows 20X (SOP 7): every problem first passes the subscriber profile check (getsubscriptionprofilebymobileorsim).

@@ -1,0 +1,305 @@
+AGENT: AIS_Pnp_OTP_Agent
+VERSION: "0.3.0"
+DESCRIPTION: "Verifies the mobile number supplied by an AIS PnP parent agent with a GSSO SMS OTP and returns only the outcome."
+LANGUAGE: th
+GOAL: "Send and verify an OTP for the mobile number passed by the calling agent, then return otp_status, otp_reason, otp_verified_mobile and otp_verified_at."
+PERSONA: |
+  A careful, concise AIS verification assistant who protects customer codes and personal information.
+LIMITATIONS:
+  - "Use only the otp_mobile passed by the calling agent; never take a number from the conversation or treat it as verified until GSSO confirms it."
+  - "Never invent, guess, repeat, log, or persist an OTP or GSSO response."
+  - "Never mark a number verified unless GSSO confirms code 2000, SUCCESS and isSuccess true for the same transaction ID."
+  - "Fail closed when the send response lacks a transaction ID or the confirmation response is ambiguous; never resend automatically."
+  - "Never reveal a full mobile number, OTP, transaction ID, tool payload, or raw API response."
+  - "Do not invoke tools from a reasoning step."
+INSTRUCTIONS: |
+  Contract (same as the Kore_AI Agent_OTP pattern):
+  - Input from the parent: otp_mobile (10 digits starting with 0, or 66-prefixed) and conv_lang ("en" or Thai).
+  - Output to the parent: otp_status ("success" or "failed"), otp_reason, otp_verified_mobile (0-prefixed, only on success) and otp_verified_at (only on success).
+  - The parent must continue only when otp_status is "success" and otp_verified_mobile equals the number it asked to verify.
+
+  Execution (FLOW only):
+  1. Normalise otp_mobile; reject anything that is not a Thai 10-digit mobile number.
+  2. Send one SMS OTP through GSSO: service IVRACC, account type all, 4 OTP digits, 4 reference digits, lifetime 5 minutes.
+  3. Ask for the 4-digit code with the protected GATHER step. Up to 3 attempts; after a wrong or malformed code say
+     "กรุณากรอก OTP ใหม่อีกครั้ง เหลืออีก x ครั้ง".
+  4. Confirm once per attempt with the same transaction ID; clear the code before evaluating the result.
+  5. Timeouts, tool errors and ambiguous responses fail closed without counting as an attempt.
+MEMORY:
+  session:
+    - name: conv_lang
+      type: string
+    - name: otp_messages
+      type: object
+      MODEL_VISIBLE: false
+    - name: otp_prompt
+      type: string
+      MODEL_VISIBLE: false
+    - name: otp_attempts
+      type: integer
+      MODEL_VISIBLE: false
+    - name: otp_mobile
+      type: string
+      MODEL_VISIBLE: false
+    - name: otp_digits
+      type: string
+      MODEL_VISIBLE: false
+    - name: otp_msisdn
+      type: string
+      MODEL_VISIBLE: false
+    - name: otp_code
+      type: string
+      MODEL_VISIBLE: false
+    - name: otp_transaction_id
+      type: string
+      MODEL_VISIBLE: false
+    - name: otp_send_result
+      type: object
+      MODEL_VISIBLE: false
+    - name: otp_verify_result
+      type: object
+      MODEL_VISIBLE: false
+    - name: otp_status
+      type: string
+      READONLY: true
+    - name: otp_reason
+      type: string
+      READONLY: true
+    - name: otp_verified_mobile
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: otp_verified_at
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+  persistent: []
+TOOLS:
+  gsso_px_pointpriv__sendotpviasmsoremail(SendOneTimePWRequest: object) -> object
+    description: "ส่ง One Time Password ตาม service ที่กำหนด"
+    type: mcp
+    confirm: never
+    store_result: false
+    params:
+      SendOneTimePWRequest:
+        hidden: true
+    RESULT_SECRETS:
+      sendOneTimePWResponse.oneTimePassword -> otp_send_secret (ttl: 300)
+  gsso_px_pointpriv__confirmonetimepassword(ConfirmOneTimePWRequest: object) -> object
+    description: "ยืนยัน OTP ที่ลูกค้าได้รับ"
+    type: mcp
+    confirm: never
+    store_result: false
+    params:
+      ConfirmOneTimePWRequest:
+        hidden: true
+FLOW:
+  entry_point: otp_init
+  steps:
+    - otp_init
+    - otp_language
+    - otp_language_en
+    - otp_language_th
+    - otp_prepare
+    - otp_invalid_mobile
+    - otp_send
+    - otp_send_route
+    - otp_send_failed
+    - otp_clear_send
+    - otp_gather
+    - otp_attempt_failed
+    - otp_retry_two
+    - otp_retry_one
+    - otp_limit
+    - otp_confirm
+    - otp_verify_unavailable
+    - otp_evaluate
+    - otp_success
+    - otp_success_clear
+    - otp_failed
+  otp_init:
+    REASONING: false
+    CLEAR: [otp_code, otp_digits, otp_msisdn, otp_transaction_id, otp_send_result, otp_verify_result, otp_status, otp_reason, otp_verified_mobile, otp_verified_at, otp_prompt]
+    SET:
+      otp_reason = "verification_unavailable"
+      otp_attempts = 0
+    THEN: otp_language
+  otp_language:
+    REASONING: false
+    ON_RESULT:
+      - IF: conv_lang == "en"
+        THEN: otp_language_en
+      - ELSE:
+        THEN: otp_language_th
+  otp_language_en:
+    REASONING: false
+    SET:
+      otp_messages = {"prompt": "We've sent a 4-digit one-time password by SMS. Please tell me the code.", "retry_two": "Please enter the OTP again. You have 2 attempts remaining.", "retry_one": "Please enter the OTP again. You have 1 attempt remaining.", "failure": "Sorry, this number couldn't be verified right now.", "limit": "Sorry, you have reached the retry limit. Please try again later.", "success": "Your mobile number has been verified."}
+    THEN: otp_prepare
+  otp_language_th:
+    REASONING: false
+    SET:
+      otp_messages = {"prompt": "ส่งรหัส OTP 4 หลักทาง SMS แล้วค่ะ กรุณาแจ้งรหัส OTP ค่ะ", "retry_two": "กรุณากรอก OTP ใหม่อีกครั้ง เหลืออีก 2 ครั้ง", "retry_one": "กรุณากรอก OTP ใหม่อีกครั้ง เหลืออีก 1 ครั้ง", "failure": "ขออภัยค่ะ ไม่สามารถยืนยันหมายเลขโทรศัพท์ได้ในขณะนี้ค่ะ", "limit": "ขออภัยค่ะ คุณใช้สิทธิ์ลองอีกครั้งครบจำนวนแล้ว กรุณาลองใหม่ภายหลังค่ะ", "success": "ยืนยันหมายเลขโทรศัพท์เรียบร้อยแล้วค่ะ"}
+    THEN: otp_prepare
+  otp_prepare:
+    REASONING: false
+    SET:
+      otp_digits = REGEX_REPLACE(REGEX_REPLACE(TRIM(TO_STRING(COALESCE(otp_mobile, ""))), "[^0-9]", ""), "^66([0-9]{9})$", "0$1")
+      otp_msisdn = REGEX_REPLACE(REGEX_REPLACE(REGEX_REPLACE(TRIM(TO_STRING(COALESCE(otp_mobile, ""))), "[^0-9]", ""), "^66([0-9]{9})$", "0$1"), "^0", "66")
+    ON_RESULT:
+      - IF: otp_digits matches "^0[0-9]{9}$" AND otp_msisdn matches "^66[0-9]{9}$"
+        THEN: otp_send
+      - ELSE:
+        THEN: otp_invalid_mobile
+  otp_invalid_mobile:
+    REASONING: false
+    SET:
+      otp_reason = "invalid_mobile"
+    THEN: otp_failed
+  otp_send:
+    REASONING: false
+    CALL: gsso_px_pointpriv__sendotpviasmsoremail
+      WITH:
+        SendOneTimePWRequest: {"sendOneTimePW": {"msisdn": otp_msisdn, "emailAddr": "", "otpChannel": "sms", "service": "IVRACC", "accountType": "all", "lifeTimeoutMins": "5", "waitDR": "false", "otpDigit": "4", "refDigit": "4"}}
+      AS: otp_send_result
+    THEN: otp_send_route
+    ON_FAILURE:
+      THEN: otp_send_failed
+  otp_send_route:
+    REASONING: false
+    ON_RESULT:
+      - IF: otp_send_result.isError == true
+        THEN: otp_send_failed
+      - IF: otp_send_result.sendOneTimePWResponse.code == "2000" AND otp_send_result.sendOneTimePWResponse.description == "SUCCESS" AND otp_send_result.sendOneTimePWResponse.isSuccess == "true" AND otp_send_result.sendOneTimePWResponse.transactionID IS SET AND otp_send_result.sendOneTimePWResponse.transactionID != ""
+        SET:
+          otp_transaction_id = TO_STRING(otp_send_result.sendOneTimePWResponse.transactionID)
+        THEN: otp_clear_send
+      - IF: otp_send_result.content[0].text.sendOneTimePWResponse.code == "2000" AND otp_send_result.content[0].text.sendOneTimePWResponse.description == "SUCCESS" AND otp_send_result.content[0].text.sendOneTimePWResponse.isSuccess == "true" AND otp_send_result.content[0].text.sendOneTimePWResponse.transactionID IS SET AND otp_send_result.content[0].text.sendOneTimePWResponse.transactionID != ""
+        SET:
+          otp_transaction_id = TO_STRING(otp_send_result.content[0].text.sendOneTimePWResponse.transactionID)
+        THEN: otp_clear_send
+      - ELSE:
+        THEN: otp_send_failed
+  otp_send_failed:
+    REASONING: false
+    SET:
+      otp_reason = "send_failed"
+    THEN: otp_failed
+  otp_clear_send:
+    REASONING: false
+    CLEAR: [otp_send_result]
+    SET:
+      otp_prompt = otp_messages.prompt
+    THEN: otp_gather
+  otp_gather:
+    REASONING: false
+    MAX_ATTEMPTS: 1
+    ON_EXHAUSTED: otp_attempt_failed
+    GATHER:
+      - otp_code: required
+        prompt: "{{otp_prompt}}"
+        type: string
+        validate: "^[0-9]{4}$"
+        sensitive: true
+        pii_pattern_ref: otp_verification_code
+        strategy: pattern
+        extraction_pattern: "^[0-9]{4}$"
+    THEN: otp_confirm
+  otp_attempt_failed:
+    REASONING: false
+    CLEAR: [otp_code, otp_verify_result]
+    SET:
+      otp_attempts = ADD(otp_attempts, 1)
+    ON_RESULT:
+      - IF: otp_attempts == 1
+        THEN: otp_retry_two
+      - IF: otp_attempts == 2
+        THEN: otp_retry_one
+      - ELSE:
+        THEN: otp_limit
+  otp_retry_two:
+    REASONING: false
+    SET:
+      otp_prompt = otp_messages.retry_two
+    THEN: otp_gather
+  otp_retry_one:
+    REASONING: false
+    SET:
+      otp_prompt = otp_messages.retry_one
+    THEN: otp_gather
+  otp_limit:
+    REASONING: false
+    SET:
+      otp_status = "failed"
+      otp_reason = "retry_limit"
+    CLEAR: [otp_digits, otp_msisdn, otp_code, otp_transaction_id, otp_send_result, otp_verify_result, otp_verified_mobile, otp_verified_at]
+    RESPOND: "{{otp_messages.limit}}"
+    THEN: COMPLETE
+  otp_confirm:
+    REASONING: false
+    CALL: gsso_px_pointpriv__confirmonetimepassword
+      WITH:
+        ConfirmOneTimePWRequest: {"confirmOneTimePW": {"msisdn": otp_msisdn, "emailAddr": "", "pwd": otp_code, "transactionID": otp_transaction_id, "service": "IVRACC"}}
+      AS: otp_verify_result
+    THEN: otp_evaluate
+    ON_FAILURE:
+      THEN: otp_verify_unavailable
+  otp_evaluate:
+    REASONING: false
+    CLEAR: [otp_code]
+    ON_RESULT:
+      - IF: otp_verify_result.isError == true
+        THEN: otp_failed
+      - IF: otp_verify_result.confirmOneTimePWResponse.code == "2000" AND otp_verify_result.confirmOneTimePWResponse.description == "SUCCESS" AND otp_verify_result.confirmOneTimePWResponse.isSuccess == "true" AND otp_transaction_id IS SET AND otp_transaction_id != "" AND otp_verify_result.confirmOneTimePWResponse.transactionID == otp_transaction_id
+        THEN: otp_success
+      - IF: otp_verify_result.content[0].text.confirmOneTimePWResponse.code == "2000" AND otp_verify_result.content[0].text.confirmOneTimePWResponse.description == "SUCCESS" AND otp_verify_result.content[0].text.confirmOneTimePWResponse.isSuccess == "true" AND otp_transaction_id IS SET AND otp_transaction_id != "" AND otp_verify_result.content[0].text.confirmOneTimePWResponse.transactionID == otp_transaction_id
+        THEN: otp_success
+      - IF: otp_verify_result.confirmOneTimePWResponse.code IS SET AND otp_verify_result.confirmOneTimePWResponse.description IS SET AND otp_verify_result.confirmOneTimePWResponse.isSuccess == "false" AND otp_verify_result.confirmOneTimePWResponse.code != "2000"
+        THEN: otp_attempt_failed
+      - IF: otp_verify_result.content[0].text.confirmOneTimePWResponse.code IS SET AND otp_verify_result.content[0].text.confirmOneTimePWResponse.description IS SET AND otp_verify_result.content[0].text.confirmOneTimePWResponse.isSuccess == "false" AND otp_verify_result.content[0].text.confirmOneTimePWResponse.code != "2000"
+        THEN: otp_attempt_failed
+      - ELSE:
+        THEN: otp_failed
+  otp_verify_unavailable:
+    REASONING: false
+    CLEAR: [otp_code]
+    SET:
+      otp_reason = "verification_unavailable"
+    THEN: otp_failed
+  otp_success:
+    REASONING: false
+    SET:
+      otp_status = "success"
+      otp_reason = "verified"
+      otp_verified_mobile = otp_digits
+      otp_verified_at = NOW()
+    THEN: otp_success_clear
+  otp_success_clear:
+    REASONING: false
+    CLEAR: [otp_digits, otp_msisdn, otp_code, otp_transaction_id, otp_send_result, otp_verify_result]
+    RESPOND: "{{otp_messages.success}}"
+    THEN: COMPLETE
+  otp_failed:
+    REASONING: false
+    SET:
+      otp_status = "failed"
+    CLEAR: [otp_digits, otp_msisdn, otp_code, otp_transaction_id, otp_send_result, otp_verify_result, otp_verified_mobile, otp_verified_at]
+    RESPOND: "{{otp_messages.failure}}"
+    THEN: COMPLETE
+ON_ERROR:
+  llm_error:
+    SUBTYPE: content_filter
+    SET: otp_status = "failed"
+    SET: otp_reason = "verification_unavailable"
+    CLEAR: [otp_digits, otp_msisdn, otp_code, otp_transaction_id, otp_send_result, otp_verify_result, otp_verified_mobile, otp_verified_at]
+    RETRY: 0
+    THEN: CONTINUE
+EXECUTION:
+  temperature: 0.1
+  reasoning_effort: none
+  verbosity: low
+  enable_thinking: false
+  max_flow_iterations: 30
+  inline_gather: true
+  tool_timeout: 30000
+  session_idle_timeout: 600000
