@@ -1,5 +1,5 @@
 AGENT: AIS_PnP_Points_Account
-VERSION: "0.8.1"
+VERSION: "0.4.0"
 DESCRIPTION: "AIS PnP points and account agent: AIS Points balance, AIS Points registration request, AIS Points registration information, and (0.8.0) campaign redeem handed over by the Product Information agent after OTP verification, in Thai and English, chat and voice."
 LANGUAGE: "th"
 
@@ -695,6 +695,7 @@ FLOW:
       pb_num_tries = 0
       pb_sorry = false
       pb_wrap_non_ais = false
+      pb_wrap_balance = false
       pb_sms_kind = "none"
       pb_outcome = "AIS points balance enquiry"
       # A 10-digit number in the first message is kept, so the customer is not asked for it again (item 35).
@@ -1172,6 +1173,10 @@ FLOW:
         SET:
           pb_mobile = pb_own_num
         THEN: rdm_confirm
+      - IF: pb_own_num matches "^0[0-9]{9}$" AND pb_variant == "registration_check"
+        SET:
+          pb_mobile = pb_own_num
+        THEN: get_points
       - IF: pb_own_num matches "^0[0-9]{9}$"
         SET:
           pb_mobile = pb_own_num
@@ -1350,6 +1355,8 @@ FLOW:
     ON_RESULT:
       - IF: pb_variant == "campaign_redeem"
         THEN: rdm_confirm
+      - IF: pb_variant == "registration_check"
+        THEN: get_points
       - ELSE:
         THEN: sub_check
 
@@ -1453,14 +1460,12 @@ FLOW:
       pb_reg_prefix_th = IF(pb_variant == "registration_check", "คุณลูกค้าเป็นสมาชิก AIS Points อยู่แล้วค่ะ ", "")
       pb_reg_prefix_en = IF(pb_variant == "registration_check", "You're already registered with AIS Points. ", "")
       pb_balance_th = REPLACE(REPLACE(REPLACE("PREFIXเบอร์ MASK มีคะแนน AIS Points คงเหลือ BAL คะแนนEXP ค่ะ", "PREFIX", pb_reg_prefix_th), "MASK", pb_number_masked), "BAL", TO_STRING(ptsResult.balancePoints))
-      pb_balance_th = REPLACE(pb_balance_th, "EXP", IF(pb_exp_points != null, REPLACE(REPLACE(" โดย EPคะแนนจะหมดอายุวันที่ DATE", "EP", TO_STRING(pb_exp_points)), "DATE", pb_exp_date), "") )
+      pb_balance_th = REPLACE(pb_balance_th, "EXP", IF(pb_exp_points != null, REPLACE(REPLACE(" โดย EP คะแนนจะหมดอายุวันที่ DATE", "EP", TO_STRING(pb_exp_points)), "DATE", pb_exp_date), "") )
       pb_balance_en = REPLACE(REPLACE(REPLACE("PREFXNumber MASK has BAL AIS Points.EXP", "PREFX", pb_reg_prefix_en), "MASK", pb_number_masked), "BAL", TO_STRING(ptsResult.balancePoints))
       pb_balance_en = REPLACE(pb_balance_en, "EXP", IF(pb_exp_points != null, REPLACE(REPLACE(" EP points expire on DATE.", "EP", TO_STRING(pb_exp_points)), "DATE", pb_exp_date), ".") )
       pb_balance_voice_th = REPLACE(REPLACE(REPLACE("PREFIXคุณมีคะแนน AIS Points คงเหลือ BAL คะแนนEXP ค่ะ", "PREFIX", pb_reg_prefix_th), "BAL", TO_STRING(ptsResult.balancePoints)), "EXP", IF(pb_exp_points != null, REPLACE(REPLACE(" โดย EP คะแนนจะหมดอายุวันที่ DATE", "EP", TO_STRING(pb_exp_points)), "DATE", pb_exp_date_voice), "") )
       pb_balance_voice_en = REPLACE(REPLACE(REPLACE("PREFXYou have BAL AIS Points.EXP", "PREFX", pb_reg_prefix_en), "BAL", TO_STRING(ptsResult.balancePoints)), "EXP", IF(pb_exp_points != null, REPLACE(REPLACE(" EP points expire on DATE.", "EP", TO_STRING(pb_exp_points)), "DATE", pb_exp_date_voice), ".") )
-    RESPOND: "{{pb_balance_th}}{{#if lang_en}}{{pb_balance_en}}{{/if}}"
-    VOICE:
-      PLAIN_TEXT: "{{pb_balance_voice_th}}{{#if lang_en}}{{pb_balance_voice_en}}{{/if}}"
+      pb_wrap_balance = true
     THEN: ask_wrap_up
 
   # The answer goes straight to "anything else?". The SMS and the activity log are written only after the
@@ -1474,12 +1479,15 @@ FLOW:
     CLEAR: [pb_answer]
     SET:
       pb_ask = "wrap_up"
-    RESPOND: "{{#if lang_th}}{{#if pb_wrap_non_ais}}เบอร์ {{pb_number_masked}} ไม่ใช่เบอร์ AIS ค่ะ ขอเชิญคุณลูกค้าร่วมเป็นลูกค้า AIS เพื่อสะสมคะแนนและรับสิทธิพิเศษจาก AIS Points ค่ะ {{/if}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}มีอะไรให้ช่วยเพิ่มเติมไหมคะ{{/if}}{{#if lang_en}}{{#if pb_wrap_non_ais}}Number {{pb_number_masked}} is not an AIS number. We'd like to invite you to join AIS to collect AIS Points and enjoy privileges. {{/if}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}Is there anything else I can help you with?{{/if}}"
+    RESPOND: "{{#if lang_th}}{{#if pb_wrap_balance}}{{pb_balance_th}} {{/if}}{{#if pb_wrap_non_ais}}เบอร์ {{pb_number_masked}} ไม่ใช่เบอร์ AIS ค่ะ ขอเชิญคุณลูกค้าร่วมเป็นลูกค้า AIS เพื่อสะสมคะแนนและรับสิทธิพิเศษจาก AIS Points ค่ะ {{/if}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}มีอะไรให้ช่วยเพิ่มเติมไหมคะ{{/if}}{{#if lang_en}}{{#if pb_wrap_balance}}{{pb_balance_en}} {{/if}}{{#if pb_wrap_non_ais}}Number {{pb_number_masked}} is not an AIS number. We'd like to invite you to join AIS to collect AIS Points and enjoy privileges. {{/if}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}Is there anything else I can help you with?{{/if}}"
+    VOICE:
+      PLAIN_TEXT: "{{#if lang_th}}{{#if pb_wrap_balance}}{{pb_balance_voice_th}} {{/if}}{{#if pb_wrap_non_ais}}เบอร์ {{pb_number_masked}} ไม่ใช่เบอร์ AIS ค่ะ ขอเชิญคุณลูกค้าร่วมเป็นลูกค้า AIS เพื่อสะสมคะแนนและรับสิทธิพิเศษจาก AIS Points ค่ะ {{/if}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}มีอะไรให้ช่วยเพิ่มเติมไหมคะ{{/if}}{{#if lang_en}}{{#if pb_wrap_balance}}{{pb_balance_voice_en}} {{/if}}{{#if pb_wrap_non_ais}}Number {{pb_number_masked}} is not an AIS number. We'd like to invite you to join AIS to collect AIS Points and enjoy privileges. {{/if}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}Is there anything else I can help you with?{{/if}}"
     ON_INPUT:
       - IF: always
         SET:
           pb_raw = input
           pb_wrap_non_ais = false
+          pb_wrap_balance = false
         THEN: pre_label
 
   # Every wrap-up answer writes the activity log; pb_after decides what happens after it.
