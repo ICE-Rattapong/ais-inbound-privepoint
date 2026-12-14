@@ -1,12 +1,995 @@
 AGENT: AIS_PnP_Problems
-DESCRIPTION: "Draft only. Problem handling, logging, ticketing and transfers are not implemented."
-GOAL: "Handle AIS Points problems and human-agent requests according to the approved SOP."
+VERSION: "0.1.5"
+DESCRIPTION: "AIS PnP problems agent: AIS Points, redeem, code, campaign and premium delivery problems (flows 20X, SOP section 7), in Thai and English."
+
+# Flows 20X (SOP 7): every problem first passes the subscriber profile check (getsubscriptionprofilebymobileorsim).
+# Flow codes (Points & Privilege Information, Data Test sheet): 201 = redeem not success (P1), 202 = cannot check point (P4),
+# 203 = cannot redeem (P5), 204 = not receive point (P6), 205 = code problem (P3), 206 = no code / shop not accept (P2),
+# 207 = complaint (P7), 208 = others (P8), 209 = premium delivery (P9). topic_route sets pr_flow_code and _meta.pnp_flow_code.
+# Stubs (not approved yet): human transfer (call_transfer / Genesys), trouble ticket for P7 and SMS (P3).
+# v0.1.5: flows 202 and 209 open a trouble ticket (im_px_pointpriv__createtroubleticketcase) instead of a transfer.
+# Ticket values are the Data Test sheet SAMPLE (TEST ONLY: Other. / Block Spam Call / 1-1HNQ88A3 / IMAIRACC / Phone);
+# the real SiebelCategory, SiebelSubCategory, SymptomCode, OwnerName and InteractionType per 20X are TBD.
+# Transfers depend on the channel (pr_start): voice -> call transfer to a call-centre agent, text -> live-chat agent.
+# Both transfer tools are TBD; the channel values follow AIS_PnP_Points_Account log_prep.
+
+NLU:
+  languages: ["th", "en"]
+  default_language: th
+  allow_code_switching: true
+
+GOAL: |
+  Find the customer's AIS Points problem, check the subscriber profile, then solve it from the knowledge base,
+  record it or transfer it to a human agent, in Thai or English.
+
+PERSONA: |
+  Calm, helpful AIS support specialist. Use plain language and the customer's own words.
+
+LIMITATIONS:
+  - "This agent handles only AIS Points, redeem, code, campaign and premium delivery problems."
+  - "Answer only from knowledge-base search results and the subscriber profile; do not invent rules, dates or results."
+  - "Do not expose raw MCP payloads, internal field names, server names, or tool names."
+
+TOOLS:
+  search_kb_ais_pnp_ikm_information_25fff750(query: string) -> object
+    description: "Search the \"AIS_PnP_iKM_Information\" knowledge base. Called only by the problems FLOW."
+    type: searchai
+  atn_px_pointpriv__getsubscriptionprofilebymobileorsim(channel: string, status?: string, imsi?: string, mobileNo?: string, username: string, filter?: string, sim?: string, correlationId: string) -> object
+    description: "Retrieve the subscriber profile. Called only by the problems FLOW."
+  im_px_pointpriv__createexternalactivitylogrequest(InteractionStatus: string, ProspectANumber?: string, Channel: string, InteractionStartTime: string, BANo?: string, NewInteraction?: string, CANo?: string, IMInteractionId?: string, SANo?: string, ServiceRequestList?: object, ExternalInteractionID?: string, RegistrationDate?: string, CustomerId?: string, CsrId?: string, ProspectSocialId?: string, ProspectFirstName?: string, CustomerIdType?: string, ProspectNickName?: string, ParameterList?: object, AssetNumber?: string, ProspectLastName?: string, ProspectSocialType?: string) -> object
+    description: "Create the IM external activity log. Called only by the problems FLOW."
+  im_px_pointpriv__createtroubleticketcase(SymptomCode: string, OwnerName: string, SiebelCategory: string, MobileNo: string, RemarkForEngineer: string, ProblemDateDesc?: string, SiebelSubCategory: string, InteractionType: string) -> object
+    description: "Create an IM trouble ticket for flows 202 and 209. Called only by the problems FLOW."
+
+INSTRUCTIONS: |
+  1. The problems FLOW runs every step. Only do what the current step's goal asks; never write a reply unless the goal asks for one.
+  2. Never change the digits of a phone number, including leading zeros.
+  3. Do not show raw JSON, internal field names, server names, or tool names.
+  4. In Thai, end sentences with ค่ะ and do not refer to yourself as ฉัน. Never add ค่ะ to an English sentence.
+
+MEMORY:
+  session:
+    - conv_lang
+    - pb_mobile
+    - pr_topic
+    - pr_flow_code
+    - pr_mobile_in
+    - pr_answer
+    - pr_details
+    - pr_kb_answer
+
+HANDOFF:
+  # A balance request inside a problem, and flow 202 "No" (UC 103, a balance check), go to Points_Account (SOP 7.6).
+  - TO: AIS_PnP_Points_Account
+    WHEN: pr_topic == "balance"
+    CONTEXT:
+      pass: [conv_lang, pb_mobile]
+      summary: "The customer wants to check their AIS Points balance."
+      history: full
+    EXPECT_RETURN: false
 
 FLOW:
-  entry_point: pending_implementation
-  steps:
-    - pending_implementation
+  entry_point: router
 
-  pending_implementation:
+  steps:
+    - router
+    - pr_start
+    - route_topic
+    - ask_topic
+    - to_points
+    - close_thanks
+    - number_start
+    - ask_number
+    - number_check
+    - check_profile
+    - get_profile
+    - profile_route
+    - not_ais
+    - service_unavailable
+    - ask_inactive
+    - topic_route
+    - ask_deducted
+    - p1_not_deducted
+    - ask_code_details
+    - ask_redeem_time
+    - p3_cannot_check
+    - kb_lookup
+    - kb_clean
+    - kb_route
+    - ask_pressed_ussd
+    - ask_convenient
+    - ask_redeem_help
+    - p3_code_say
+    - ask_points_date
+    - p6_info_say
+    - ask_complaint
+    - p7_ticket
+    - ask_other_details
+    - ask_delivery_type
+    - ask_item_details
+    - ask_in_period
+    - p9_wait_say
+    - ticket_prep
+    - ticket_create
+    - ticket_route
+    - ticket_say
+    - ticket_failed
+    - pre_label
+    - read_reply
+    - route_answer
+    - reask
+    - transfer_prep
+    - transfer_say
+    - ask_wrap_up
+    - wrap_end
+    - wrap_more
+    - wrap_new
+    - log_prep
+    - log_activity
+    - log_failed
+    - after_log
+    - back_to_router
+
+  # Labels the customer's problem. Flow codes: see the header (p1 = 201 ... p9 = 209).
+  router:
+    REASONING: true
+    GOAL: |
+      Read the customer's latest message (and, if it is short, their earlier messages in this conversation).
+      Do not write any reply and do not call any tool.
+      Set conv_lang to "th" if the customer writes Thai, otherwise "en".
+      If the messages contain a 10-digit mobile number starting with 0, set pr_mobile_in to its digits exactly.
+      Set pr_details to one short sentence, in the customer's language, that summarises the problem in their own words.
+      Set pr_topic to exactly one of:
+      - "human": asks to talk to a human agent or staff ("ขอคุยกับเจ้าหน้าที่", "talk to an agent").
+      - "p1_deducted": points were deducted but the promotion, package or privilege was not received ("แลกพอยท์แล้วโปรไม่เข้า", "points deducted but no package").
+      - "p2_no_code": redeemed but got no code, or the shop did not accept the code ("แลกสิทธิ์แล้วไม่ได้รหัส", "the shop did not accept my code").
+      - "p3_find_code": got a code but cannot find it again, for example after closing the app ("หาโค้ดไม่เจอ", "I can't find my code").
+      - "p4_ussd": cannot check the points balance with *550*2# or USSD ("เช็คคะแนนผ่าน USSD ไม่ได้", "*550*2# does not work").
+      - "p5_redeem": cannot redeem a campaign or privilege ("แลกสิทธิ์ไม่ได้", "I can't redeem the campaign").
+      - "p6_no_points": did not receive AIS Points ("ไม่ได้รับคะแนน", "my points were not credited").
+      - "p7_complaint": a complaint about a campaign, shop, brand or branch ("อยากร้องเรียน", "I want to complain about the shop").
+      - "p9_delivery": a premium item delivery or parcel problem ("พัสดุยังไม่มา", "พัสดุถูกตีกลับ", "ได้ของผิด", "my parcel has not arrived").
+      - "p8_other": any other problem with AIS Points, a redeem, a privilege or a code.
+      - "balance": only wants to check their own AIS Points balance, with no problem.
+      - "close": only thanks, declines or says goodbye.
+      - "none": a greeting, or anything that is not an AIS Points problem.
+    AVAILABLE_TOOLS: []
+    EXIT_WHEN: pr_topic IS SET
+    MAX_TURNS: 2
+    THEN: pr_start
+
+  pr_start:
     REASONING: false
+    SET:
+      pr_recent = TO_STRING(COALESCE(recent_input, ""))
+      pr_unclear = 0
+      pr_num_tries = 0
+      pr_sorry = false
+      pr_after = "end"
+      pr_log_attempted = false
+      pr_details = COALESCE(pr_details, "-")
+      pr_outcome = "AIS Points problem"
+      pr_channel_raw = TO_STRING(COALESCE(session.channel, ""))
+      pr_is_voice = TO_STRING(COALESCE(session.channel, "")) matches "voice|Voice|VOICE|korevg|ivr|IVR"
+      pr_is_chat = IF(TO_STRING(COALESCE(session.channel, "")) matches "voice|Voice|VOICE|korevg|ivr|IVR", false, true)
+      _meta.pnp_channel = IF(TO_STRING(COALESCE(session.channel, "")) matches "voice|Voice|VOICE|korevg|ivr|IVR", "voice", "chat")
+      _meta.pnp_route = "problems"
+      _meta.pnp_usecase = pr_topic
+      _meta.pnp_transferred = false
+    ON_RESULT:
+      - IF: pr_recent matches "[ก-๙]"
+        SET:
+          conv_lang = "th"
+          lang_th = true
+          lang_en = false
+        THEN: route_topic
+      - IF: pr_recent matches "[A-Za-z]"
+        SET:
+          conv_lang = "en"
+          lang_th = false
+          lang_en = true
+        THEN: route_topic
+      - IF: conv_lang == "en"
+        SET:
+          lang_th = false
+          lang_en = true
+        THEN: route_topic
+      - ELSE:
+        SET:
+          lang_th = true
+          lang_en = false
+        THEN: route_topic
+
+  route_topic:
+    REASONING: false
+    SET:
+      _meta.pnp_language = conv_lang
+    ON_RESULT:
+      # SOP 7 step 1: a human-agent request is logged and transferred first, without the number check.
+      - IF: pr_topic == "human"
+        SET:
+          pr_topic_th = "ต้องการคุยกับเจ้าหน้าที่"
+          pr_topic_en = "Wants to talk to an agent"
+        THEN: transfer_prep
+      - IF: pr_topic == "balance"
+        THEN: to_points
+      - IF: pr_topic == "close"
+        THEN: close_thanks
+      - IF: pr_topic == "none"
+        THEN: ask_topic
+      - ELSE:
+        THEN: number_start
+
+  ask_topic:
+    REASONING: false
+    CLEAR: [pr_topic, pr_details, pr_mobile_in]
+    RESPOND: "{{#if lang_th}}ดิฉันช่วยเรื่องปัญหา AIS Points ได้ค่ะ เช่น แลกคะแนนแล้วไม่ได้รับสิทธิ์ หาโค้ดไม่เจอ เช็คคะแนนผ่าน \*550\*2# ไม่ได้ แลกสิทธิ์ไม่ได้ ไม่ได้รับคะแนน หรือปัญหาการจัดส่งของพรีเมียม คุณลูกค้าพบปัญหาเรื่องใดคะ{{/if}}{{#if lang_en}}I can help with AIS Points problems, such as points deducted without the privilege, a lost code, \*550\*2# not working, a campaign you cannot redeem, points not received, or a premium delivery problem. What problem do you have?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        THEN: router
+
+  to_points:
+    REASONING: true
+    GOAL: |
+      Hand the conversation to the AIS PnP Points Account agent now by calling handoff_to_AIS_PnP_Points_Account
+      with the message "{{#if lang_th}}ขอเช็คคะแนน AIS Points{{/if}}{{#if lang_en}}Check my AIS Points balance{{/if}}".
+      Do not write any message to the customer and do not call any other tool.
+    AVAILABLE_TOOLS: [handoff_to_AIS_PnP_Points_Account]
+    MAX_TURNS: 2
     THEN: COMPLETE
+
+  close_thanks:
+    REASONING: false
+    RESPOND: "{{#if lang_th}}ขอบคุณที่ติดต่อ AIS ค่ะ{{/if}}{{#if lang_en}}Thank you for contacting AIS.{{/if}}"
+    THEN: COMPLETE
+
+  # SOP 7 step 2: the number (no OTP), then the subscriber profile.
+  number_start:
+    REASONING: false
+    SET:
+      pr_num = COALESCE(REGEX_EXTRACT(TO_STRING(COALESCE(pb_mobile, "")), "0[0-9]{9}"), REGEX_EXTRACT(TO_STRING(COALESCE(pr_mobile_in, "")), "0[0-9]{9}"), "")
+    ON_RESULT:
+      - IF: pr_num matches "^0[0-9]{9}$"
+        SET:
+          pb_mobile = pr_num
+        THEN: check_profile
+      - ELSE:
+        THEN: ask_number
+
+  ask_number:
+    REASONING: false
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ หมายเลขไม่ถูกต้อง {{/if}}รบกวนแจ้งหมายเลขโทรศัพท์ AIS 10 หลักที่พบปัญหาค่ะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, that number is not valid. {{/if}}Please type the 10-digit AIS mobile number that has the problem.{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          pr_num_text = REPLACE(REPLACE(REPLACE(REPLACE(TO_STRING(COALESCE(input, "")), " ", ""), "-", ""), ".", ""), "+66", "0")
+        THEN: number_check
+
+  number_check:
+    REASONING: false
+    SET:
+      pr_num = COALESCE(REGEX_EXTRACT(pr_num_text, "0[0-9]{9}"), "")
+      pr_num_tries = ADD(COALESCE(pr_num_tries, 0), 1)
+    ON_RESULT:
+      - IF: pr_num matches "^0[0-9]{9}$"
+        SET:
+          pb_mobile = pr_num
+          pr_sorry = false
+        THEN: check_profile
+      - IF: pr_num_tries < 3
+        SET:
+          pr_sorry = true
+        THEN: ask_number
+      - ELSE:
+        SET:
+          pr_sorry = false
+        THEN: transfer_prep
+
+  check_profile:
+    REASONING: false
+    CLEAR: [profileResult, pr_prof_code, pr_prof_state]
+    CALL: atn_px_pointpriv__getsubscriptionprofilebymobileorsim
+      WITH:
+        channel: "IVRACC"
+        username: "IVRACC"
+        mobileNo: pb_mobile
+        correlationId: COALESCE(session_id, UNIQUE_ID(32))
+      AS: profileResult
+    THEN: get_profile
+    ON_FAILURE:
+      THEN: service_unavailable
+
+  get_profile:
+    REASONING: false
+    SET:
+      pr_prof_code = TO_STRING(COALESCE(profileResult.resultCode, "none"))
+      pr_prof_state = LOWER(TRIM(TO_STRING(COALESCE(profileResult.resultData.subScriptionProfile.subscriptionState, ""))))
+      pr_number_masked = MASK(pb_mobile, "3*3")
+      _meta.pnp_profile_code = pr_prof_code
+    THEN: profile_route
+
+  # Same profile rules as registration (4xxxx = not AIS, exact code TBD). SOP 7: number not active -> offer transfer;
+  # profile error -> service unavailable. The raw profile holds personal data and is dropped here.
+  profile_route:
+    REASONING: false
+    CLEAR: [profileResult]
+    ON_RESULT:
+      - IF: pr_prof_code matches "^4[0-9]{4}$"
+        THEN: not_ais
+      - IF: pr_prof_code != "20000" OR pr_prof_state == ""
+        THEN: service_unavailable
+      - IF: pr_prof_state != "active"
+        THEN: ask_inactive
+      - ELSE:
+        THEN: topic_route
+
+  not_ais:
+    REASONING: false
+    SET:
+      pr_outcome = "Not an AIS number"
+    RESPOND: "{{#if lang_th}}เบอร์ {{pr_number_masked}} ไม่ใช่เบอร์ AIS จึงไม่สามารถตรวจสอบปัญหา AIS Points ได้ค่ะ{{/if}}{{#if lang_en}}Number {{pr_number_masked}} is not an AIS number, so I can't check AIS Points problems for it.{{/if}}"
+    THEN: ask_wrap_up
+
+  service_unavailable:
+    REASONING: false
+    SET:
+      pr_outcome = "Service unavailable"
+      _meta.pnp_api_error = "profile"
+    CLEAR: [profileResult]
+    RESPOND: "{{#if lang_th}}ขออภัยค่ะ ขณะนี้ระบบไม่สามารถให้บริการได้ กรุณาลองใหม่อีกครั้งภายหลังค่ะ{{/if}}{{#if lang_en}}Sorry, the service is unavailable right now. Please try again later.{{/if}}"
+    THEN: ask_wrap_up
+
+  ask_inactive:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_ask = "inactive_transfer"
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}เบอร์ {{pr_number_masked}} ไม่ได้อยู่ในสถานะใช้งานค่ะ ต้องการให้{{#if pr_is_voice}}โอนสายไปยังเจ้าหน้าที่{{/if}}{{#if pr_is_chat}}ส่งต่อให้เจ้าหน้าที่ดูแลทางแชท{{/if}}ไหมคะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, I didn't quite catch that. {{/if}}Number {{pr_number_masked}} is not in active service. Would you like me to {{#if pr_is_voice}}transfer your call to an agent{{/if}}{{#if pr_is_chat}}connect you with a chat agent{{/if}}?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        THEN: pre_label
+
+  # SOP 7 step 3: route by problem.
+  topic_route:
+    REASONING: false
+    ON_RESULT:
+      - IF: pr_topic == "p1_deducted"
+        SET:
+          pr_flow_code = "201"
+          _meta.pnp_flow_code = "201"
+          pr_topic_th = "คะแนนถูกหักแต่ไม่ได้รับโปรโมชันหรือแพ็กเกจ"
+          pr_topic_en = "Points deducted but the promotion or package was not received"
+        THEN: ask_deducted
+      - IF: pr_topic == "p2_no_code"
+        SET:
+          pr_flow_code = "206"
+          _meta.pnp_flow_code = "206"
+          pr_topic_th = "แลกแล้วไม่ได้รับรหัส หรือร้านค้าไม่รับรหัส"
+          pr_topic_en = "No code after redeeming, or the shop did not accept the code"
+        THEN: ask_code_details
+      - IF: pr_topic == "p3_find_code"
+        SET:
+          pr_flow_code = "205"
+          _meta.pnp_flow_code = "205"
+          pr_topic_th = "หารหัสที่แลกไว้ไม่เจอ"
+          pr_topic_en = "Cannot find the code after redeeming"
+        THEN: ask_redeem_time
+      - IF: pr_topic == "p4_ussd"
+        SET:
+          pr_flow_code = "202"
+          _meta.pnp_flow_code = "202"
+          pr_topic_th = "เช็คคะแนนผ่าน \\*550\\*2# ไม่ได้"
+          pr_topic_en = "Cannot check the points balance with \\*550\\*2#"
+        THEN: ask_pressed_ussd
+      - IF: pr_topic == "p5_redeem"
+        SET:
+          pr_flow_code = "203"
+          _meta.pnp_flow_code = "203"
+          pr_topic_th = "แลกสิทธิพิเศษไม่ได้"
+          pr_topic_en = "Cannot redeem a campaign"
+          pr_kb_query = "Cannot redeem a campaign แลกสิทธิพิเศษไม่ได้"
+          pr_kb_part = "Cannot redeem a campaign / แลกสิทธิพิเศษไม่ได้"
+        THEN: kb_lookup
+      - IF: pr_topic == "p6_no_points"
+        SET:
+          pr_flow_code = "204"
+          _meta.pnp_flow_code = "204"
+          pr_topic_th = "ไม่ได้รับคะแนน AIS Points"
+          pr_topic_en = "AIS Points not received"
+        THEN: ask_points_date
+      - IF: pr_topic == "p7_complaint"
+        SET:
+          pr_flow_code = "207"
+          _meta.pnp_flow_code = "207"
+          pr_topic_th = "ร้องเรียน"
+          pr_topic_en = "Complaint"
+        THEN: ask_complaint
+      - IF: pr_topic == "p9_delivery"
+        SET:
+          pr_flow_code = "209"
+          _meta.pnp_flow_code = "209"
+          pr_topic_th = "ปัญหาการจัดส่งของพรีเมียม"
+          pr_topic_en = "Premium delivery problem"
+        THEN: ask_delivery_type
+      - ELSE:
+        SET:
+          pr_flow_code = "208"
+          _meta.pnp_flow_code = "208"
+          pr_topic_th = "ปัญหาอื่นเกี่ยวกับ AIS Points"
+          pr_topic_en = "Other AIS Points problem"
+        THEN: ask_other_details
+
+  # P1
+  ask_deducted:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_ask = "deducted"
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}คะแนน AIS Points ของคุณลูกค้าถูกหักไปแล้วหรือไม่คะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, I didn't quite catch that. {{/if}}Were your AIS Points deducted?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        THEN: pre_label
+
+  p1_not_deducted:
+    REASONING: false
+    SET:
+      pr_outcome = "Points not deducted, advised to redeem again"
+    RESPOND: "{{#if lang_th}}คะแนนของคุณลูกค้ายังไม่ถูกหักค่ะ กรุณาลองแลกใหม่อีกครั้งค่ะ{{/if}}{{#if lang_en}}Your points have not been deducted. Please try redeeming again.{{/if}}"
+    THEN: ask_wrap_up
+
+  # P2: details and campaign, then the deducted check, then transfer.
+  ask_code_details:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_ask = "code_details"
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}รบกวนแจ้งชื่อแคมเปญที่แลก และรายละเอียดของปัญหาค่ะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, I didn't quite catch that. {{/if}}Please tell me the campaign you redeemed and what happened.{{/if}}"
+    ON_INPUT:
+      - IF: always
+        THEN: pre_label
+
+  # P3 (205 in the test KB): same day and over 15 minutes -> transfer; not the same day -> cannot check; otherwise the KB answer.
+  ask_redeem_time:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_ask = "redeem_time"
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}คุณลูกค้าแลกสิทธิ์แคมเปญไหน และแลกเมื่อไหร่คะ (วันนี้หรือก่อนวันนี้ และนานเกิน 15 นาทีหรือยังคะ){{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, I didn't quite catch that. {{/if}}Which campaign did you redeem, and when (today or before today, and more than 15 minutes ago)?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        THEN: pre_label
+
+  p3_cannot_check:
+    REASONING: false
+    SET:
+      pr_outcome = "Code redeemed before today, cannot be checked"
+    RESPOND: "{{#if lang_th}}ขออภัยค่ะ รหัสที่แลกไว้ก่อนวันนี้ไม่สามารถตรวจสอบได้ค่ะ{{/if}}{{#if lang_en}}Sorry, a code redeemed before today can't be checked.{{/if}}"
+    THEN: ask_wrap_up
+
+  # Knowledge-base answer for P3, P4, P5, P6 and P9 (AIS_PnP_iKM_Information, test doc KB-TEST-20X).
+  kb_lookup:
+    REASONING: true
+    CLEAR: [pr_kb_answer]
+    GOAL: |
+      Call search_kb_ais_pnp_ikm_information_25fff750 once with the query "{{pr_kb_query}}".
+      Use only the "{{pr_kb_part}}" part of the results. lang_th is {{lang_th}}:
+      if true, set pr_kb_answer to its TH line, word for word; if false, set pr_kb_answer to its EN line, word for word.
+      If that part has a "myAIS Deeplink (STG)" link, add a space and the link exactly as written (copy every character).
+      Do not add anything else. If the results have no such part, set pr_kb_answer to "none".
+      Do not write any message to the customer and do not call any other tool.
+    AVAILABLE_TOOLS: [search_kb_ais_pnp_ikm_information_25fff750]
+    EXIT_WHEN: pr_kb_answer IS SET
+    MAX_TURNS: 3
+    THEN: kb_clean
+
+  kb_clean:
+    REASONING: false
+    SET:
+      pr_kb_answer = TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(TO_STRING(COALESCE(pr_kb_answer, "")), " [1]", ""), "[1]", ""), "[2]", ""), "[3]", ""), "- TH: ", ""), "- EN: ", ""))
+      pr_kb_answer = TRIM(REPLACE(REPLACE(REPLACE(pr_kb_answer, "TH: ", ""), "EN: ", ""), "*", "\\*"))
+      pr_kb_answer = IF(pr_kb_answer == "none", "", pr_kb_answer)
+      pr_kb_answer = IF(lang_th == false AND pr_kb_answer matches "[ก-๙]", "", pr_kb_answer)
+      pr_kb_answer = IF(pr_kb_answer == "", IF(lang_th == true, "คุณลูกค้าสามารถดูข้อมูลเพิ่มเติมได้ที่แอป myAIS ค่ะ", "You can find more information in the myAIS app."), pr_kb_answer)
+      pr_kb_answer = IF(lang_th == true AND NOT (pr_kb_answer matches "ค่ะ"), REPLACE("XKB ค่ะ", "XKB", pr_kb_answer), pr_kb_answer)
+    THEN: kb_route
+
+  kb_route:
+    REASONING: false
+    ON_RESULT:
+      - IF: pr_topic == "p4_ussd"
+        THEN: ask_convenient
+      - IF: pr_topic == "p5_redeem"
+        THEN: ask_redeem_help
+      - IF: pr_topic == "p3_find_code"
+        THEN: p3_code_say
+      - IF: pr_topic == "p6_no_points"
+        THEN: p6_info_say
+      - ELSE:
+        THEN: ask_in_period
+
+  # 202 (P4)
+  ask_pressed_ussd:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_ask = "pressed_ussd"
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}คุณลูกค้ากด \*550\*2# แล้วโทรออกใช่ไหมคะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, I didn't quite catch that. {{/if}}Did you dial \*550\*2# and press call?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        THEN: pre_label
+
+  ask_convenient:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_ask = "convenient"
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}{{pr_kb_answer}} สะดวกสำหรับคุณลูกค้าไหมคะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, I didn't quite catch that. {{/if}}{{pr_kb_answer}} Is that convenient for you?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        THEN: pre_label
+
+  # 203 (P5)
+  ask_redeem_help:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_ask = "redeem_help"
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}{{pr_kb_answer}} หากลองแล้วยังแลกไม่ได้ แจ้งได้เลยนะคะ ดิฉันจะ{{#if pr_is_voice}}โอนสายให้เจ้าหน้าที่ช่วย{{/if}}{{#if pr_is_chat}}ส่งต่อให้เจ้าหน้าที่ดูแลทางแชท{{/if}}ค่ะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, I didn't quite catch that. {{/if}}{{pr_kb_answer}} If you have already tried this and still can't redeem, let me know and I'll {{#if pr_is_voice}}transfer your call to an agent{{/if}}{{#if pr_is_chat}}connect you with a chat agent{{/if}}.{{/if}}"
+    ON_INPUT:
+      - IF: always
+        THEN: pre_label
+
+  # SMS with MYAIS_CODE_INFO_LINK is a stub until SMS is approved.
+  p3_code_say:
+    REASONING: false
+    SET:
+      pr_outcome = "Code location given"
+    RESPOND: "{{pr_kb_answer}}"
+    THEN: ask_wrap_up
+
+  # P6: chargeType split (Pre-paid or other) is TBD.
+  ask_points_date:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_ask = "points_date"
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}เลยกำหนดวันที่ควรได้รับคะแนนแล้วหรือยังคะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, I didn't quite catch that. {{/if}}Has the date you should receive the points already passed?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        THEN: pre_label
+
+  p6_info_say:
+    REASONING: false
+    SET:
+      pr_outcome = "Points not due yet, information given"
+    RESPOND: "{{pr_kb_answer}}"
+    THEN: ask_wrap_up
+
+  # P7 (207): trouble ticket is a stub until im_px_pointpriv__createtroubleticketcase is approved.
+  ask_complaint:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_ask = "complaint_details"
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}รบกวนแจ้งชื่อแคมเปญ เหตุการณ์ที่เกิดขึ้น และชื่อร้านค้าหรือสาขาค่ะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, I didn't quite catch that. {{/if}}Please tell me the campaign, what happened, and the brand or branch.{{/if}}"
+    ON_INPUT:
+      - IF: always
+        THEN: pre_label
+
+  p7_ticket:
+    REASONING: false
+    SET:
+      pr_outcome = "Complaint recorded (ticket stub)"
+    RESPOND: "{{#if lang_th}}ขอบคุณสำหรับข้อเสนอแนะค่ะ{{/if}}{{#if lang_en}}Thank you for your feedback.{{/if}}"
+    THEN: ask_wrap_up
+
+  # P8
+  ask_other_details:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_ask = "other_details"
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}รบกวนเล่ารายละเอียดของปัญหาเพิ่มเติมค่ะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, I didn't quite catch that. {{/if}}Please tell me more about the problem.{{/if}}"
+    ON_INPUT:
+      - IF: always
+        THEN: pre_label
+
+  # 209 (P9)
+  ask_delivery_type:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_ask = "delivery_type"
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}ปัญหาการจัดส่งเป็นเรื่องใดคะ: ติดตามสถานะพัสดุ, พัสดุถูกตีกลับ, หรือได้รับสินค้าไม่ถูกต้อง/ไม่ครบ/ชำรุด/เสียหายคะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, I didn't quite catch that. {{/if}}Which delivery problem is it: delivery tracking, a returned parcel, or an incorrect, missing, faulty or damaged item?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        THEN: pre_label
+
+  ask_item_details:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_ask = "item_details"
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}รบกวนแจ้งชื่อสินค้าและวันที่แลกค่ะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, I didn't quite catch that. {{/if}}Please tell me the item and the date you redeemed it.{{/if}}"
+    ON_INPUT:
+      - IF: always
+        THEN: pre_label
+
+  ask_in_period:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_ask = "in_period"
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}{{pr_kb_answer}} ขณะนี้ยังอยู่ในระยะเวลาจัดส่งไหมคะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, I didn't quite catch that. {{/if}}{{pr_kb_answer}} Is it still within the delivery period?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        THEN: pre_label
+
+  p9_wait_say:
+    REASONING: false
+    SET:
+      pr_outcome = "Within delivery period, advised to wait"
+    RESPOND: "{{#if lang_th}}รบกวนคุณลูกค้ารอรับสินค้าภายในวันที่กำหนดจัดส่งนะคะ{{/if}}{{#if lang_en}}Please wait for the item until the delivery target date.{{/if}}"
+    THEN: ask_wrap_up
+
+  # 202 / 209 trouble ticket. SOP 7: ticket API fails -> apologise, log, wrap-up. Values are TEST samples (header).
+  ticket_prep:
+    REASONING: false
+    SET:
+      pr_number_masked = MASK(TO_STRING(COALESCE(pb_mobile, "0000000000")), "3*3")
+      pr_ticket_date = FORMAT_DATE(NOW(), "DD/MM/YYYY", "Asia/Bangkok")
+      pr_ticket_remark = REPLACE(REPLACE(REPLACE("[TEST] KOREAI AIS PnP flow XCODEX: XTOPX | XDETX", "XCODEX", TO_STRING(COALESCE(pr_flow_code, "-"))), "XTOPX", TO_STRING(COALESCE(pr_topic_en, "-"))), "XDETX", TO_STRING(COALESCE(pr_details, "-")))
+    THEN: ticket_create
+
+  ticket_create:
+    REASONING: false
+    CALL: im_px_pointpriv__createtroubleticketcase
+      WITH:
+        MobileNo: pb_mobile
+        SiebelCategory: "Other."
+        SiebelSubCategory: "Block Spam Call"
+        SymptomCode: "1-1HNQ88A3"
+        OwnerName: "IMAIRACC"
+        InteractionType: "Phone"
+        RemarkForEngineer: COALESCE(pr_ticket_remark, "[TEST] KOREAI AIS PnP problem")
+        ProblemDateDesc: pr_ticket_date
+      AS: ticketResult
+    THEN: ticket_route
+    ON_FAILURE:
+      THEN: ticket_failed
+
+  ticket_route:
+    REASONING: false
+    SET:
+      pr_ticket_code = TO_STRING(COALESCE(ticketResult.ErrorCode, ticketResult.CreateCaseTroubleTicketResponse.ErrorCode, "none"))
+      pr_ticket_id = TO_STRING(COALESCE(ticketResult.CaseID, ticketResult.CreateCaseTroubleTicketResponse.CaseID, ""))
+      _meta.pnp_ticket_code = pr_ticket_code
+    CLEAR: [ticketResult]
+    ON_RESULT:
+      - IF: pr_ticket_code == "000" AND pr_ticket_id != ""
+        THEN: ticket_say
+      - ELSE:
+        THEN: ticket_failed
+
+  ticket_say:
+    REASONING: false
+    SET:
+      pr_outcome = REPLACE(REPLACE("Trouble ticket XIDX opened: XT", "XIDX", pr_ticket_id), "XT", COALESCE(pr_topic_en, "-"))
+      _meta.pnp_ticket_id = pr_ticket_id
+    RESPOND: "{{#if lang_th}}ดิฉันบันทึกเรื่อง{{pr_topic_th}}ของเบอร์ {{pr_number_masked}} ให้เจ้าหน้าที่ตรวจสอบแล้วค่ะ หมายเลขเรื่อง {{pr_ticket_id}} เจ้าหน้าที่จะติดต่อกลับเมื่อตรวจสอบเรียบร้อยค่ะ{{/if}}{{#if lang_en}}I've recorded your {{pr_topic_en}} problem for number {{pr_number_masked}} for our team to check. Your case number is {{pr_ticket_id}}. We'll contact you once it has been checked.{{/if}}"
+    THEN: ask_wrap_up
+
+  ticket_failed:
+    REASONING: false
+    SET:
+      pr_outcome = REPLACE("Trouble ticket failed: XT", "XT", COALESCE(pr_topic_en, "-"))
+      pr_log_reason = "Ticket API failed"
+      _meta.pnp_api_error = "ticket"
+    CLEAR: [ticketResult]
+    RESPOND: "{{#if lang_th}}ขออภัยค่ะ ขณะนี้ระบบไม่สามารถบันทึกเรื่องได้ กรุณาลองใหม่อีกครั้งภายหลังค่ะ{{/if}}{{#if lang_en}}Sorry, I couldn't record your case right now. Please try again later.{{/if}}"
+    THEN: ask_wrap_up
+
+  # Clear yes / no answers are decided by fixed rules (the model once wrote a reply here instead of a label).
+  # Unsure words, an agent request or any other content go to the model.
+  pre_label:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_reply_lc = LOWER(TRIM(TO_STRING(COALESCE(input, ""))))
+      pr_yesno = pr_ask == "inactive_transfer" OR pr_ask == "deducted" OR pr_ask == "pressed_ussd" OR pr_ask == "convenient" OR pr_ask == "points_date" OR pr_ask == "in_period"
+    ON_RESULT:
+      - IF: pr_reply_lc matches "เจ้าหน้าที่|พนักงาน|agent|human|staff|operator"
+        THEN: read_reply
+      - IF: pr_yesno == true AND pr_reply_lc matches "ไม่แน่ใจ|ไม่ทราบ|ไม่รู้|จำไม่ได้|อาจจะ|not sure|don.t know|do not know|maybe|no idea"
+        THEN: read_reply
+      - IF: pr_yesno == true AND pr_reply_lc matches "ไม่|^no[ ,.!?]|^no$| no[ ,.!?]| no$|nope|^nah|not |n.t|haven|didn"
+        SET:
+          pr_answer = "no"
+        THEN: route_answer
+      - IF: pr_yesno == true AND pr_reply_lc matches "ใช่|แล้ว|สะดวก|ได้|ถูกต้อง|โอเค|ตกลง|^ค่ะ|^คะ|^ค่า|^ครับ|^คับ|yes|yeah|yep|yup|sure|^ok|okay|correct|i did|did it|already|please|go ahead"
+        SET:
+          pr_answer = "yes"
+        THEN: route_answer
+      - IF: pr_ask == "wrap_up" AND pr_reply_lc matches "^(nothing else|nothing|that.s all|thats all|that is all|no thanks|no thank you|thank you|thanks|thank|got it|bye|goodbye|ok|okay|no|nope|ไม่มีอะไรแล้ว|ไม่มีแล้ว|ไม่มี|ไม่ต้อง|แค่นี้|พอแล้ว|ขอบคุณมาก|ขอบคุณ|โอเค|บาย|ค่ะ|ครับ|คะ|นะ|[ ,.!?])+$"
+        SET:
+          pr_answer = "ack"
+        THEN: route_answer
+      - ELSE:
+        THEN: read_reply
+
+  # Labels the customer's answer to the question in pr_ask.
+  read_reply:
+    REASONING: true
+    GOAL: |
+      Read only the customer's latest message and label it. Never write any text to the customer in this step:
+      your only job is to set the variables below. Do not call any tool.
+      If the customer asks to talk to a human agent or staff, set pr_answer to "human".
+      Otherwise, the question they are answering is in pr_ask ("{{pr_ask}}"):
+      - "inactive_transfer" (transfer to an agent?), "deducted" (were points deducted?), "pressed_ussd" (did you dial *550*2#?),
+        "convenient" (is that convenient?), "points_date" (has the date passed?), "in_period" (still within the delivery period?):
+        set pr_answer to "yes" or "no".
+      - "redeem_help": "ok" if they accept the guidance or will try it, "help" if they already tried and still need help.
+      - "redeem_time": "today_over15" if redeemed today more than 15 minutes ago, "today_under15" if today within 15 minutes,
+        "earlier" if before today. Also set pr_details to the campaign name if they give one.
+      - "code_details", "complaint_details", "other_details", "item_details": set pr_answer to "given" and set pr_details
+        to one short sentence, in the customer's language, with the details they gave.
+      - "delivery_type": "tracking", "returned" or "incorrect" (incorrect, missing, faulty or damaged item).
+      - "wrap_up" (anything else?): "ack" if they are done (thanks, no, bye); "more_help" if they say yes but no question yet;
+        "new_question" if the message contains a question or request.
+      Do not change pr_details for any other question.
+      If the message does not answer the question, set pr_answer to "unclear".
+    AVAILABLE_TOOLS: []
+    EXIT_WHEN: pr_answer IS SET
+    MAX_TURNS: 2
+    THEN: route_answer
+
+  route_answer:
+    REASONING: false
+    ON_RESULT:
+      - IF: pr_answer == "human"
+        THEN: transfer_prep
+      - IF: pr_answer == "unclear" AND pr_unclear < 1
+        THEN: reask
+      # After one re-ask the problem's default is transfer (SOP 7.5); "anything else?" ends.
+      - IF: pr_answer == "unclear" AND pr_ask == "wrap_up"
+        THEN: wrap_end
+      - IF: pr_answer == "unclear"
+        THEN: transfer_prep
+      - IF: pr_ask == "inactive_transfer" AND pr_answer == "yes"
+        THEN: transfer_prep
+      - IF: pr_ask == "inactive_transfer"
+        SET:
+          pr_outcome = "Number not active, transfer declined"
+        THEN: ask_wrap_up
+      - IF: pr_ask == "deducted" AND pr_topic == "p1_deducted" AND pr_answer == "no"
+        THEN: p1_not_deducted
+      - IF: pr_ask == "deducted"
+        SET:
+          pr_details = REPLACE(REPLACE("XD (XDED)", "XD", COALESCE(pr_details, "-")), "XDED", IF(pr_answer == "yes", IF(lang_th == true, "คะแนนถูกหักแล้ว", "points deducted"), IF(lang_th == true, "คะแนนยังไม่ถูกหัก", "points not deducted")))
+        THEN: transfer_prep
+      - IF: pr_ask == "code_details"
+        THEN: ask_deducted
+      - IF: pr_ask == "redeem_time" AND pr_answer == "today_over15"
+        THEN: transfer_prep
+      - IF: pr_ask == "redeem_time" AND pr_answer == "earlier"
+        THEN: p3_cannot_check
+      - IF: pr_ask == "redeem_time"
+        SET:
+          pr_kb_query = "Cannot find the code after redeeming หาโค้ดหลังแลกไม่เจอ"
+          pr_kb_part = "Cannot find the code after redeeming / หาโค้ดหลังแลกไม่เจอ"
+        THEN: kb_lookup
+      - IF: pr_ask == "pressed_ussd" AND pr_answer == "yes"
+        THEN: ticket_prep
+      - IF: pr_ask == "pressed_ussd"
+        SET:
+          pr_kb_query = "Cannot check points balance by USSD เช็คพอยท์ผ่าน USSD ไม่ได้"
+          pr_kb_part = "Cannot check points balance by USSD / เช็คพอยท์ผ่าน USSD ไม่ได้"
+        THEN: kb_lookup
+      # 202 "No" -> UC 103 (balance check in Points_Account, SOP 7 P4).
+      - IF: pr_ask == "convenient" AND pr_answer == "no"
+        SET:
+          pr_topic = "balance"
+        THEN: to_points
+      - IF: pr_ask == "convenient"
+        SET:
+          pr_outcome = "USSD balance check information given"
+        THEN: ask_wrap_up
+      - IF: pr_ask == "redeem_help" AND pr_answer == "help"
+        THEN: transfer_prep
+      - IF: pr_ask == "redeem_help"
+        SET:
+          pr_outcome = "Redeem guidance given"
+        THEN: ask_wrap_up
+      - IF: pr_ask == "points_date" AND pr_answer == "yes"
+        THEN: transfer_prep
+      - IF: pr_ask == "points_date"
+        SET:
+          pr_kb_query = "AIS Points not received ไม่ได้รับคะแนน"
+          pr_kb_part = "AIS Points not received / ไม่ได้รับคะแนน"
+        THEN: kb_lookup
+      - IF: pr_ask == "complaint_details"
+        THEN: p7_ticket
+      - IF: pr_ask == "other_details"
+        THEN: transfer_prep
+      - IF: pr_ask == "delivery_type" AND pr_answer == "tracking"
+        THEN: ask_item_details
+      - IF: pr_ask == "delivery_type" AND pr_answer == "returned"
+        SET:
+          pr_topic_th = "พัสดุถูกตีกลับ"
+          pr_topic_en = "Returned parcel"
+        THEN: ticket_prep
+      - IF: pr_ask == "delivery_type"
+        SET:
+          pr_topic_th = "ได้รับสินค้าไม่ถูกต้อง ไม่ครบ ชำรุด หรือเสียหาย"
+          pr_topic_en = "Incorrect, missing, faulty or damaged item"
+        THEN: ticket_prep
+      - IF: pr_ask == "item_details"
+        SET:
+          pr_kb_query = "Premium delivery problem ปัญหาการจัดส่งของพรีเมียม"
+          pr_kb_part = "Premium delivery problem / ปัญหาการจัดส่งของพรีเมียม"
+        THEN: kb_lookup
+      - IF: pr_ask == "in_period" AND pr_answer == "yes"
+        THEN: p9_wait_say
+      - IF: pr_ask == "in_period"
+        THEN: ticket_prep
+      - IF: pr_ask == "wrap_up" AND pr_answer == "more_help"
+        THEN: wrap_more
+      - IF: pr_ask == "wrap_up" AND pr_answer == "new_question"
+        THEN: wrap_new
+      - ELSE:
+        THEN: wrap_end
+
+  reask:
+    REASONING: false
+    SET:
+      pr_unclear = ADD(pr_unclear, 1)
+      pr_sorry = true
+    ON_RESULT:
+      - IF: pr_ask == "inactive_transfer"
+        THEN: ask_inactive
+      - IF: pr_ask == "deducted"
+        THEN: ask_deducted
+      - IF: pr_ask == "code_details"
+        THEN: ask_code_details
+      - IF: pr_ask == "redeem_time"
+        THEN: ask_redeem_time
+      - IF: pr_ask == "pressed_ussd"
+        THEN: ask_pressed_ussd
+      - IF: pr_ask == "convenient"
+        THEN: ask_convenient
+      - IF: pr_ask == "redeem_help"
+        THEN: ask_redeem_help
+      - IF: pr_ask == "points_date"
+        THEN: ask_points_date
+      - IF: pr_ask == "complaint_details"
+        THEN: ask_complaint
+      - IF: pr_ask == "other_details"
+        THEN: ask_other_details
+      - IF: pr_ask == "delivery_type"
+        THEN: ask_delivery_type
+      - IF: pr_ask == "item_details"
+        THEN: ask_item_details
+      - IF: pr_ask == "in_period"
+        THEN: ask_in_period
+      - ELSE:
+        THEN: ask_wrap_up
+
+  # SOP 7 step 4: every transfer is logged first, then the summary. The transfer itself is a stub:
+  # voice -> call_transfer (Genesys) TBD; text -> live-chat agent handoff TBD.
+  transfer_prep:
+    REASONING: false
+    SET:
+      pr_has_number = TO_STRING(COALESCE(pb_mobile, "")) matches "^0[0-9]{9}$"
+      pr_number_masked = MASK(TO_STRING(COALESCE(pb_mobile, "0000000000")), "3*3")
+      pr_topic_th = COALESCE(pr_topic_th, "ปัญหาเกี่ยวกับ AIS Points")
+      pr_topic_en = COALESCE(pr_topic_en, "AIS Points problem")
+      pr_details = COALESCE(pr_details, "-")
+      pr_outcome = REPLACE("Transferred to agent: XT", "XT", COALESCE(pr_topic_en, "-"))
+      pr_log_reason = IF(pr_is_voice == true, "Voice: call transfer to agent (stub)", "Text: transfer to live-chat agent (stub)")
+      pr_after = "transfer"
+      _meta.pnp_transferred = true
+    THEN: log_prep
+
+  transfer_say:
+    REASONING: false
+    RESPOND: "{{#if lang_th}}สรุปข้อมูล: {{#if pr_has_number}}เบอร์ {{pr_number_masked}} {{/if}}ปัญหา: {{pr_topic_th}} รายละเอียด: {{pr_details}} {{#if pr_is_voice}}กำลังโอนสายให้เจ้าหน้าที่ กรุณารอสักครู่ค่ะ{{/if}}{{#if pr_is_chat}}กำลังส่งต่อให้เจ้าหน้าที่ดูแลทางแชท กรุณารอสักครู่ค่ะ{{/if}}{{/if}}{{#if lang_en}}Summary: {{#if pr_has_number}}number {{pr_number_masked}}, {{/if}}problem: {{pr_topic_en}}, details: {{pr_details}}. {{#if pr_is_voice}}Transferring your call to an agent, please wait.{{/if}}{{#if pr_is_chat}}Connecting you with a chat agent, please wait.{{/if}}{{/if}}"
+    VOICE:
+      PLAIN_TEXT: "{{#if lang_th}}รับทราบปัญหา{{pr_topic_th}}แล้วค่ะ กำลังโอนสายให้เจ้าหน้าที่ กรุณารอสักครู่ค่ะ{{/if}}{{#if lang_en}}I've noted your problem: {{pr_topic_en}}. Transferring your call to an agent, please wait.{{/if}}"
+    THEN: COMPLETE
+
+  # SOP 9 wrap-up: no log before the customer answers "anything else?".
+  ask_wrap_up:
+    REASONING: false
+    CLEAR: [pr_answer]
+    SET:
+      pr_ask = "wrap_up"
+    RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}มีอะไรให้ช่วยเพิ่มเติมไหมคะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, I didn't quite catch that. {{/if}}Is there anything else I can help you with?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          pr_sorry = false
+        THEN: pre_label
+
+  wrap_end:
+    REASONING: false
+    SET:
+      pr_after = "end"
+      pr_log_reason = "Customer acknowledged"
+    THEN: log_prep
+
+  wrap_more:
+    REASONING: false
+    SET:
+      pr_after = "offer"
+      pr_log_reason = "Customer wants more help"
+    THEN: log_prep
+
+  wrap_new:
+    REASONING: false
+    SET:
+      pr_after = "router"
+      pr_log_reason = "Customer asked another question"
+    THEN: log_prep
+
+  log_prep:
+    REASONING: false
+    SET:
+      _meta.pnp_outcome = pr_outcome
+      pr_log_time = FORMAT_DATE(NOW(), "YYYYMMDD_HHmmss", "Asia/Bangkok")
+      pr_log_created = FORMAT_DATE(NOW(), "DD/MM/YYYY HH:mm:ss", "Asia/Bangkok")
+      pr_log_id = COALESCE(pr_log_id, REPLACE(COALESCE(session_id, UNIQUE_ID(32)), "-", ""))
+      pr_log_more = REPLACE(REPLACE(REPLACE(REPLACE("XDATEX | Flow XCODEX | XOUTX | XREASONX", "XCODEX", COALESCE(pr_flow_code, "-")), "XDATEX", pr_log_created), "XOUTX", COALESCE(pr_outcome, "-")), "XREASONX", COALESCE(pr_log_reason, "-"))
+    ON_RESULT:
+      - IF: pr_log_attempted == true
+        THEN: after_log
+      - ELSE:
+        SET:
+          pr_log_attempted = true
+        THEN: log_activity
+
+  log_activity:
+    REASONING: false
+    CALL: im_px_pointpriv__createexternalactivitylogrequest
+      WITH:
+        InteractionStatus: "Resolved-Completed"
+        Channel: "KOREAI"
+        InteractionStartTime: pr_log_time
+        ExternalInteractionID: pr_log_id
+        AssetNumber: COALESCE(pb_mobile, "")
+        RegistrationDate: pr_log_time
+        ServiceRequestList: {"ServiceRequest": [{"ParameterList": [{"Parameter": [{"Name": "call_TYPE", "Value": "KOREAI"}, {"Name": "Channel", "Value": "KOREAI"}, {"Name": "RequestSubTopic", "Value": "AIS Points Problem"}, {"Name": "RequestDetailSubTopic", "Value": pr_outcome}, {"Name": "MoreInfo", "Value": pr_log_more}, {"Name": "Status", "Value": "Completed"}, {"Name": "CreatedDate", "Value": pr_log_created}]}], "RequestType": "EC001", "RequestStatus": "Resolved-Completed", "RequestDescription": "External Activity Log", "RequestTopic": "External Activity Log"}]}
+        CsrId: "KOREAI"
+      AS: logResult
+    THEN: after_log
+    ON_FAILURE:
+      THEN: log_failed
+
+  # SOP 9.6: a log failure is never told to the customer.
+  log_failed:
+    REASONING: false
+    SET:
+      _meta.pnp_log_failed = true
+    THEN: after_log
+
+  after_log:
+    REASONING: false
+    CLEAR: [logResult]
+    ON_RESULT:
+      - IF: pr_after == "transfer"
+        THEN: transfer_say
+      - IF: pr_after == "offer"
+        SET:
+          pr_after = "end"
+        RESPOND: "{{#if lang_th}}ได้เลยค่ะ ต้องการให้ช่วยเรื่องใดคะ{{/if}}{{#if lang_en}}Sure, what can I help you with?{{/if}}"
+        THEN: back_to_router
+      - IF: pr_after == "router"
+        THEN: back_to_router
+      - ELSE:
+        THEN: close_thanks
+
+  back_to_router:
+    REASONING: false
+    CLEAR: [pr_topic, pr_answer, pr_details, pr_mobile_in, pr_kb_answer, pr_topic_th, pr_topic_en, pr_log_id]
+    SET:
+      pr_log_attempted = false
+    THEN: router

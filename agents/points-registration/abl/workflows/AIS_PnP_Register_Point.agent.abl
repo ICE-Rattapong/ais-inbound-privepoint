@@ -1,0 +1,620 @@
+AGENT: AIS_PnP_Register_Point
+VERSION: "0.1.0"
+DESCRIPTION: "Isolated AIS Points registration flow for supervised testing, in Thai and English. Requires OTP verification or an explicitly enabled test-only bypass, and explicit consent before registration."
+LANGUAGE: th
+GOAL: "Check whether the given mobile number is an AIS Points member and, when it is not and the customer agrees, submit the AIS Points registration request."
+PERSONA: |
+  A polite, concise AIS Points assistant.
+LIMITATIONS:
+  - "Isolated test flow; do not expose to customers until routing, channel support, and integrations are verified."
+  - "Never call the points, profile or registration API for an unverified number, except a number explicitly enabled for the isolated test-only OTP bypass."
+  - "Remove the test-only bypass and its configuration before production."
+  - "Never reveal a full mobile number, tool payload, or raw API response."
+  - "Submit the registration only after a clear yes to the registration question."
+  - "Do not invoke tools from a reasoning step."
+INSTRUCTIONS: |
+  SOP section 4 (Registering for AIS Points), following the business flow diagram:
+  1. Ask whether the customer is interested in registering and for the 10-digit mobile number; re-ask when it is not a Thai 10-digit mobile number.
+     Verify the owner with AIS_Pnp_OTP_Agent (silent delegate; it sends, gathers and confirms the OTP).
+     OTP success for the same number -> continue. OTP failed -> registration information for myAIS (KB TBD) -> wrap-up; the registration SMS is TBD.
+  2. Call the points API: 20000 -> already a member (give the balance and the latest expiry); 20012 / 20021 -> Check Customer Profile; anything else -> service unavailable with the myAIS suggestion.
+  3. Check Customer Profile (before any registration question): call failure or non-20000 non-4xxxx code -> service unavailable. 4xxxx -> not an AIS number (join AIS).
+     subscriptionState not Active -> number not in service. ds3customerCategory not residential -> corporate number.
+     Individual AIS number -> ask "would you like to register?". Yes -> registration request (*550#): 20000 -> in progress, wait for the SMS; anything else -> service unavailable.
+     No -> declined. Unclear twice -> treated as declined (SOP 4.6).
+  4. Every outcome ends with "anything else?". Accept -> survey (when enabled) -> activity log. Ask more -> activity log -> return to intent classification.
+MEMORY:
+  session:
+    - name: reg_mobile
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_mobile_masked
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_reply
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_unclear
+      type: integer
+      MODEL_VISIBLE: false
+    - name: reg_owner
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_bypass_list
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_bypass_key
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_sms_status
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_otp_note
+      type: boolean
+      MODEL_VISIBLE: false
+    - name: lang_th
+      type: boolean
+      MODEL_VISIBLE: false
+    - name: lang_en
+      type: boolean
+      MODEL_VISIBLE: false
+    - name: reg_in
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_entry_input
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_show_entry_prompt
+      type: boolean
+      MODEL_VISIBLE: false
+    - name: reg_show_invalid
+      type: boolean
+      MODEL_VISIBLE: false
+    - name: reg_link
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_exp_text_en
+      type: string
+      MODEL_VISIBLE: false
+    - name: conv_lang
+      type: string
+    - name: otp_mobile
+      type: string
+      MODEL_VISIBLE: false
+    - name: otp_requested
+      type: boolean
+      MODEL_VISIBLE: false
+    - name: otp_status
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: otp_reason
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+    # Returned by AIS_Pnp_OTP_Agent; only the handoff map writes them.
+    - name: otp_verified_mobile
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: otp_verified_at
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: reg_pts_trans_id
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_redeem_trans_id
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_pts_result
+      type: object
+      MODEL_VISIBLE: false
+    - name: reg_redeem_result
+      type: object
+      MODEL_VISIBLE: false
+    - name: reg_pts_status
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_redeem_status
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_outcome
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_exp_text
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_exp_raw
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_exp_m
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_exp_mon
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_exp_mon_en
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_prof_result
+      type: object
+      MODEL_VISIBLE: false
+    - name: reg_prof_code
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_prof_state
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_prof_category
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_wrap_action
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_survey_enabled
+      type: boolean
+      MODEL_VISIBLE: false
+    - name: reg_log_time
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_log_created
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_log_id
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_log_more
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_log_status
+      type: string
+      MODEL_VISIBLE: false
+    - name: reg_log_result
+      type: object
+      MODEL_VISIBLE: false
+  persistent: []
+TOOLS:
+  nlp_px_pointpriv__getcustomerpointslistlegacyapi(mobileNo: string, transId: string) -> object
+    description: "Retrieve the customer's AIS points balance and membership status. Called only by the FLOW."
+    confirm: never
+  nlp_px_pointpriv__redeemprivilegelegacyapi(ipAddesss?: string, shortcode: string, transactionID: string, username?: string, password?: string, language?: string, code?: string, msisdn: string) -> object
+    description: "Register the customer as an AIS Points member with shortcode *550#. Called only by the FLOW after a clear yes and an individual AIS profile."
+    confirm: never
+  atn_px_pointpriv__getsubscriptionprofilebymobileorsim(channel: string, status?: string, imsi?: string, mobileNo?: string, username: string, filter?: string, sim?: string, correlationId: string) -> object
+    description: "Retrieve the subscriber profile (state and customer category). Called only by the FLOW for a verified number that is not an AIS Points member, before the registration question."
+    confirm: never
+    store_result: false
+  im_px_pointpriv__createexternalactivitylogrequest(InteractionStatus: string, ProspectANumber?: string, Channel: string, InteractionStartTime: string, BANo?: string, NewInteraction?: string, CANo?: string, IMInteractionId?: string, SANo?: string, ServiceRequestList?: object, ExternalInteractionID?: string, RegistrationDate?: string, CustomerId?: string, CsrId?: string, ProspectSocialId?: string, ProspectFirstName?: string, CustomerIdType?: string, ProspectNickName?: string, ParameterList?: object, AssetNumber?: string, ProspectLastName?: string, ProspectSocialType?: string) -> object
+    description: "Write the external activity log for this request. Called only by the FLOW at the end of the conversation."
+    confirm: never
+# Same OTP contract as Points_Account: AIS_Pnp_OTP_Agent hands back otp_status, otp_reason, otp_verified_mobile and otp_verified_at.
+HANDOFF:
+  - TO: AIS_Pnp_OTP_Agent
+    WHEN: otp_requested == true AND otp_status IS NOT SET
+    EXPERIENCE_MODE: silent_delegate
+    CONTEXT:
+      pass: [otp_mobile, conv_lang]
+      summary: "Verify the customer's mobile number with a one-time password."
+      history: none
+    EXPECT_RETURN: true
+    ON_RETURN:
+      action: continue
+      map:
+        otp_status: otp_status
+        otp_reason: otp_reason
+        otp_verified_mobile: otp_verified_mobile
+        otp_verified_at: otp_verified_at
+      set:
+        otp_requested = false
+FLOW:
+  entry_point: reg_ask_mobile
+  steps:
+    - reg_ask_mobile
+    - reg_invalid_mobile
+    - reg_validate
+    - reg_otp_start
+    - reg_otp_verify
+    - reg_otp_result
+    - reg_otp_failed
+    - reg_check_points
+    - reg_points_route
+    - reg_already_member
+    - reg_ask_consent
+    - reg_consent_route
+    - reg_consent_unclear
+    - reg_declined
+    - reg_profile_check
+    - reg_profile_read
+    - reg_profile_route
+    - reg_profile_error
+    - reg_non_ais
+    - reg_not_in_service
+    - reg_corporate
+    - reg_submit
+    - reg_submit_route
+    - reg_submitted
+    - reg_status_error
+    - reg_submit_failed
+    - reg_wrap_up
+    - reg_wrap_up_route
+    - reg_sms
+    - reg_survey
+    - reg_survey_show
+    - reg_log_prep
+    - reg_log_activity
+    - reg_log_failed
+    - reg_end
+  reg_ask_mobile:
+    REASONING: false
+    CLEAR: [reg_mobile, reg_mobile_masked, reg_reply, reg_owner, reg_pts_result, reg_redeem_result, reg_pts_status, reg_redeem_status, reg_outcome, reg_exp_text, reg_exp_text_en, reg_prof_result, reg_prof_code, reg_prof_state, reg_prof_category, reg_wrap_action, reg_log_status, reg_log_result, reg_sms_status, otp_mobile, otp_requested, otp_status, otp_reason]
+    SET:
+      # TBD: survey template and its on/off config are not defined yet; off until confirmed.
+      reg_survey_enabled = false
+      reg_unclear = 0
+      # The parent passes conv_lang in the main flow; the customer's own messages then decide (same rule as Points_Account).
+      reg_entry_input = TO_STRING(COALESCE(input, ""))
+      conv_lang = IF(TO_STRING(COALESCE(input, "")) matches "[ก-๙]", "th", IF(TO_STRING(COALESCE(input, "")) matches "[A-Za-z]", "en", IF(conv_lang == "en", "en", "th")))
+      lang_th = IF(conv_lang == "en", false, true)
+      lang_en = IF(conv_lang == "en", true, false)
+      reg_otp_note = false
+      # The myAIS / AIS Points link comes from the project config variable AIS_POINTS_ACCOUNT_LINK (value TBD).
+      reg_link = TRIM(TO_STRING(COALESCE(config.AIS_POINTS_ACCOUNT_LINK, "")))
+      reg_link = IF(reg_link == "", "", REPLACE(" XL", "XL", reg_link))
+    RESPOND: "{{#if lang_th}}สนใจสมัครสมาชิก AIS Points ไหมคะ กรุณาแจ้งหมายเลขโทรศัพท์ 10 หลักที่ต้องการสมัครค่ะ{{/if}}{{#if lang_en}}Are you interested in registering for AIS Points? Please tell me the 10-digit mobile number you want to register.{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          reg_in = TO_STRING(COALESCE(input, ""))
+          conv_lang = IF(reg_in matches "[ก-๙]", "th", IF(reg_in matches "[A-Za-z]", "en", conv_lang))
+          lang_th = IF(conv_lang == "en", false, true)
+          lang_en = IF(conv_lang == "en", true, false)
+          reg_mobile = COALESCE(REGEX_EXTRACT(REGEX_REPLACE(REGEX_REPLACE(TO_STRING(input), "[^0-9]", ""), "^66([0-9]{9})$", "0$1"), "^0[0-9]{9}$"), "")
+        THEN: reg_validate
+  reg_invalid_mobile:
+    REASONING: false
+    SET:
+      reg_show_entry_prompt = reg_entry_input != "" AND reg_entry_input == reg_in
+      reg_show_invalid = IF(reg_show_entry_prompt == true, false, true)
+    RESPOND: "{{#if reg_show_entry_prompt}}{{#if lang_th}}สนใจสมัครสมาชิก AIS Points ไหมคะ กรุณาแจ้งหมายเลขโทรศัพท์ 10 หลักที่ต้องการสมัครค่ะ{{/if}}{{#if lang_en}}Are you interested in registering for AIS Points? Please tell me the 10-digit mobile number you want to register.{{/if}}{{/if}}{{#if reg_show_invalid}}{{#if lang_th}}หมายเลขโทรศัพท์ไม่ถูกต้องค่ะ กรุณาพิมพ์หมายเลขโทรศัพท์ 10 หลักค่ะ{{/if}}{{#if lang_en}}The mobile number is not valid. Please type a 10-digit mobile number.{{/if}}{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          reg_in = TO_STRING(COALESCE(input, ""))
+          conv_lang = IF(reg_in matches "[ก-๙]", "th", IF(reg_in matches "[A-Za-z]", "en", conv_lang))
+          lang_th = IF(conv_lang == "en", false, true)
+          lang_en = IF(conv_lang == "en", true, false)
+          reg_mobile = COALESCE(REGEX_EXTRACT(REGEX_REPLACE(REGEX_REPLACE(TO_STRING(input), "[^0-9]", ""), "^66([0-9]{9})$", "0$1"), "^0[0-9]{9}$"), "")
+        THEN: reg_validate
+  reg_validate:
+    REASONING: false
+    ON_RESULT:
+      - IF: reg_mobile matches "^0[0-9]{9}$"
+        THEN: reg_otp_start
+      - ELSE:
+        THEN: reg_invalid_mobile
+  reg_otp_start:
+    REASONING: false
+    CLEAR: [otp_status, otp_reason, otp_verified_mobile, otp_verified_at]
+    SET:
+      reg_mobile_masked = MASK(reg_mobile, "3*3")
+      otp_mobile = reg_mobile
+      reg_bypass_list = REPLACE(REPLACE(",XL,", "XL", TRIM(TO_STRING(COALESCE(config.REG_TEST_OTP_BYPASS_NUMBERS, "")))), " ", "")
+      reg_bypass_key = REPLACE(",XM,", "XM", reg_mobile)
+    ON_RESULT:
+      - IF: config.REG_TEST_OTP_BYPASS_ENABLED == "true" AND reg_bypass_list != ",," AND reg_bypass_list contains reg_bypass_key
+        SET:
+          reg_owner = "test_bypass"
+          _meta.pnp_otp_result = "test_bypass"
+        THEN: reg_check_points
+      - ELSE:
+        SET:
+          otp_requested = true
+        THEN: reg_otp_verify
+  reg_otp_verify:
+    REASONING: true
+    GOAL: |
+      Hand the conversation to the OTP verification agent now by calling handoff_to_AIS_Pnp_OTP_Agent.
+      Do not write any message to the customer and do not call any other tool.
+    AVAILABLE_TOOLS: [handoff_to_AIS_Pnp_OTP_Agent]
+    EXIT_WHEN: otp_status IS SET
+    MAX_TURNS: 2
+    THEN: reg_otp_result
+  # Success counts only for the number this agent asked the OTP agent to verify.
+  reg_otp_result:
+    REASONING: false
+    ON_RESULT:
+      - IF: otp_status == "success" AND otp_verified_mobile IS SET AND otp_verified_mobile == otp_mobile AND otp_verified_at IS SET
+        SET:
+          reg_owner = "otp_verified"
+          reg_mobile = otp_verified_mobile
+        THEN: reg_check_points
+      - ELSE:
+        SET:
+          reg_owner = "otp_failed"
+        THEN: reg_otp_failed
+  # TBD: the diagram retrieves this from the iKM knowledge base and adds the myAIS deeplink (AIS_POINTS_ACCOUNT_LINK); neither is available yet.
+  # A RESPOND in the turn that returns from the OTP agent was shown twice, so the text goes out with the wrap-up question as one message.
+  reg_otp_failed:
+    REASONING: false
+    SET:
+      reg_outcome = "otp_failed"
+      otp_reason = COALESCE(otp_reason, "unknown")
+      reg_otp_note = true
+    THEN: reg_wrap_up
+  reg_check_points:
+    REASONING: false
+    SET:
+      reg_mobile_masked = MASK(reg_mobile, "3*3")
+      reg_pts_trans_id = REPLACE(REPLACE("PRF-D-T000", "D", SUBSTRING(FORMAT_DATE(NOW(), "YYYYMMDD", "Asia/Bangkok"), 2, 8)), "T", FORMAT_DATE(NOW(), "HHmmss", "Asia/Bangkok"))
+    CALL: nlp_px_pointpriv__getcustomerpointslistlegacyapi
+      WITH:
+        mobileNo: reg_mobile
+        transId: reg_pts_trans_id
+      AS: reg_pts_result
+    THEN: reg_points_route
+    ON_FAILURE:
+      THEN: reg_status_error
+  reg_points_route:
+    REASONING: false
+    SET:
+      reg_pts_status = TO_STRING(COALESCE(reg_pts_result.status, "none"))
+    ON_RESULT:
+      - IF: reg_pts_status == "20000"
+        THEN: reg_already_member
+      - IF: reg_pts_status == "20012" OR reg_pts_status == "20021"
+        THEN: reg_profile_check
+      - ELSE:
+        THEN: reg_status_error
+  # pointsBucket[0] is the nearest expiry (same parsing as Points_Account show_balance); omitted when there is no bucket.
+  reg_already_member:
+    REASONING: false
+    SET:
+      reg_outcome = "already_member"
+      reg_exp_raw = TO_STRING(COALESCE(reg_pts_result.pointsBucket[0].expiredDate, ""))
+      reg_exp_m = SUBSTRING(reg_exp_raw, 4, 6)
+      reg_exp_mon = IF(reg_exp_m == "01", "ม.ค.", IF(reg_exp_m == "02", "ก.พ.", IF(reg_exp_m == "03", "มี.ค.", IF(reg_exp_m == "04", "เม.ย.", IF(reg_exp_m == "05", "พ.ค.", IF(reg_exp_m == "06", "มิ.ย.", IF(reg_exp_m == "07", "ก.ค.", IF(reg_exp_m == "08", "ส.ค.", IF(reg_exp_m == "09", "ก.ย.", IF(reg_exp_m == "10", "ต.ค.", IF(reg_exp_m == "11", "พ.ย.", IF(reg_exp_m == "12", "ธ.ค.", ""))))))))))))
+      reg_exp_mon_en = IF(reg_exp_m == "01", "January", IF(reg_exp_m == "02", "February", IF(reg_exp_m == "03", "March", IF(reg_exp_m == "04", "April", IF(reg_exp_m == "05", "May", IF(reg_exp_m == "06", "June", IF(reg_exp_m == "07", "July", IF(reg_exp_m == "08", "August", IF(reg_exp_m == "09", "September", IF(reg_exp_m == "10", "October", IF(reg_exp_m == "11", "November", IF(reg_exp_m == "12", "December", ""))))))))))))
+      reg_exp_text_en = IF(reg_exp_raw matches "^[0-9]{8}" AND reg_pts_result.pointsBucket[0].points != null, REPLACE(REPLACE(REPLACE(REPLACE(" EP points expire on XD XM XY.", "EP", TO_STRING(reg_pts_result.pointsBucket[0].points)), "XD", IF(SUBSTRING(reg_exp_raw, 6, 7) == "0", SUBSTRING(reg_exp_raw, 7, 8), SUBSTRING(reg_exp_raw, 6, 8))), "XM", reg_exp_mon_en), "XY", SUBSTRING(reg_exp_raw, 0, 4)), "")
+      reg_exp_text = IF(reg_exp_raw matches "^[0-9]{8}" AND reg_pts_result.pointsBucket[0].points != null, REPLACE(REPLACE(REPLACE(REPLACE(" โดย EP คะแนนจะหมดอายุวันที่ XD XM XY ", "EP", TO_STRING(reg_pts_result.pointsBucket[0].points)), "XD", IF(SUBSTRING(reg_exp_raw, 6, 7) == "0", SUBSTRING(reg_exp_raw, 7, 8), SUBSTRING(reg_exp_raw, 6, 8))), "XM", reg_exp_mon), "XY", SUBSTRING(reg_exp_raw, 0, 4)), "")
+    RESPOND: "{{#if lang_th}}คุณลูกค้าเป็นสมาชิก AIS Points อยู่แล้วค่ะ เบอร์ {{reg_mobile_masked}} มีคะแนน AIS Points คงเหลือ {{reg_pts_result.balancePoints}} คะแนน{{reg_exp_text}}ค่ะ{{/if}}{{#if lang_en}}You're already registered with AIS Points. Number {{reg_mobile_masked}} has {{reg_pts_result.balancePoints}} AIS Points.{{reg_exp_text_en}}{{/if}}"
+    THEN: reg_wrap_up
+  reg_ask_consent:
+    REASONING: false
+    CLEAR: [reg_reply]
+    RESPOND: "{{#if lang_th}}เบอร์ {{reg_mobile_masked}} ยังไม่ได้เป็นสมาชิก AIS Points ต้องการสมัครสมาชิกไหมคะ{{/if}}{{#if lang_en}}Number {{reg_mobile_masked}} is not registered for AIS Points. Would you like to register?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          reg_reply = LOWER(TRIM(TO_STRING(COALESCE(input, ""))))
+          conv_lang = IF(reg_reply matches "[ก-๙]", "th", IF(reg_reply matches "[A-Za-z]", "en", conv_lang))
+          lang_th = IF(conv_lang == "en", false, true)
+          lang_en = IF(conv_lang == "en", true, false)
+        THEN: reg_consent_route
+  # Negative words are checked first: "ไม่ต้องการ" contains "ต้องการ".
+  reg_consent_route:
+    REASONING: false
+    ON_RESULT:
+      - IF: reg_reply matches "ไม่|ยังไม่|ไว้ก่อน|ไว้ทีหลัง|not now|no thanks|no thank|not interested|^no[ ,.!?]|^no$| no[ ,.!?]| no$|nope|^nah|don.t want|do not want|no need|later"
+        THEN: reg_declined
+      - IF: reg_reply matches "^(ใช่|ได้|ตกลง|โอเค|ต้องการ|สนใจ|สมัคร|ลงทะเบียน|เอา|yes|yeah|yep|yup|sure|of course|ok|okay|go ahead|sign me up|i want to register|i would like to register|i'd like to register)(ค่ะ|ครับ|คะ|คับ|จ้ะ|จ้า| please|[ ,.!])*$"
+        THEN: reg_submit
+      - ELSE:
+        SET:
+          reg_unclear = ADD(reg_unclear, 1)
+        THEN: reg_consent_unclear
+  reg_consent_unclear:
+    REASONING: false
+    ON_RESULT:
+      - IF: reg_unclear >= 2
+        THEN: reg_declined
+      - ELSE:
+        THEN: reg_ask_consent
+  reg_declined:
+    REASONING: false
+    SET:
+      reg_outcome = "declined"
+    THEN: reg_wrap_up
+  # Check Customer Profile runs before the consent question, so only eligible individual numbers are offered registration.
+  reg_profile_check:
+    REASONING: false
+    CLEAR: [reg_prof_result, reg_prof_code, reg_prof_state, reg_prof_category]
+    CALL: atn_px_pointpriv__getsubscriptionprofilebymobileorsim
+      WITH:
+        channel: "IVRACC"
+        username: "IVRACC"
+        mobileNo: reg_mobile
+        correlationId: COALESCE(session_id, UNIQUE_ID(32))
+      AS: reg_prof_result
+    THEN: reg_profile_read
+    ON_FAILURE:
+      THEN: reg_profile_error
+  reg_profile_read:
+    REASONING: false
+    SET:
+      reg_prof_code = TO_STRING(COALESCE(reg_prof_result.resultCode, "none"))
+      reg_prof_state = LOWER(TRIM(TO_STRING(COALESCE(reg_prof_result.resultData.subScriptionProfile.subscriptionState, ""))))
+      reg_prof_category = LOWER(TRIM(TO_STRING(COALESCE(reg_prof_result.resultData.subScriptionProfile.ds3customerCategory, ""))))
+    THEN: reg_profile_route
+  # The raw profile holds personal data; drop it once the state and category are kept.
+  # Rules agreed with the business owner for testing: 4xxxx = not an AIS number (exact code TBD);
+  # state not Active = not in service; category not residential = corporate.
+  reg_profile_route:
+    REASONING: false
+    CLEAR: [reg_prof_result]
+    ON_RESULT:
+      - IF: reg_prof_code matches "^4[0-9]{4}$"
+        THEN: reg_non_ais
+      - IF: reg_prof_code != "20000"
+        THEN: reg_profile_error
+      - IF: reg_prof_state == "" OR reg_prof_category == ""
+        THEN: reg_profile_error
+      - IF: reg_prof_state != "active"
+        THEN: reg_not_in_service
+      - IF: reg_prof_category != "residential"
+        THEN: reg_corporate
+      - ELSE:
+        THEN: reg_ask_consent
+  # TBD: add the myAIS deeplink once AIS_POINTS_ACCOUNT_LINK is confirmed.
+  reg_profile_error:
+    REASONING: false
+    SET:
+      reg_outcome = "profile_error"
+      reg_prof_code = TO_STRING(COALESCE(reg_prof_code, "call_failed"))
+    RESPOND: "{{#if lang_th}}ขออภัยค่ะ ขณะนี้ระบบไม่สามารถให้บริการได้ กรุณาลองใหม่อีกครั้งภายหลังค่ะ คุณลูกค้าสามารถสมัครสมาชิก AIS Points ได้ทางแอป myAIS{{reg_link}} ค่ะ{{/if}}{{#if lang_en}}Sorry, the service is unavailable right now. Please try again later. You can register for AIS Points on the myAIS app{{reg_link}}.{{/if}}"
+    THEN: reg_wrap_up
+  reg_non_ais:
+    REASONING: false
+    SET:
+      reg_outcome = "non_ais"
+    RESPOND: "{{#if lang_th}}เบอร์ {{reg_mobile_masked}} ไม่ใช่เบอร์ AIS ค่ะ ขอเชิญคุณลูกค้าร่วมเป็นลูกค้า AIS เพื่อสะสมคะแนนและรับสิทธิพิเศษจาก AIS Points ค่ะ{{/if}}{{#if lang_en}}Number {{reg_mobile_masked}} is not an AIS number. We'd like to invite you to join AIS to collect AIS Points and enjoy privileges.{{/if}}"
+    THEN: reg_wrap_up
+  reg_not_in_service:
+    REASONING: false
+    SET:
+      reg_outcome = "not_in_service"
+    RESPOND: "{{#if lang_th}}เบอร์ {{reg_mobile_masked}} ไม่ได้อยู่ในสถานะใช้งาน จึงไม่สามารถสมัครสมาชิก AIS Points ได้ค่ะ{{/if}}{{#if lang_en}}Number {{reg_mobile_masked}} is not in active service, so it cannot be registered for AIS Points.{{/if}}"
+    THEN: reg_wrap_up
+  # TBD: SOP says to answer from the knowledge base (corporate registration information); the KB content is not available yet.
+  reg_corporate:
+    REASONING: false
+    SET:
+      reg_outcome = "corporate"
+    RESPOND: "{{#if lang_th}}เบอร์ {{reg_mobile_masked}} เป็นเบอร์ในนามองค์กรค่ะ{{/if}}{{#if lang_en}}Number {{reg_mobile_masked}} is a corporate number.{{/if}}"
+    THEN: reg_wrap_up
+  reg_submit:
+    REASONING: false
+    SET:
+      reg_redeem_trans_id = REPLACE(REPLACE("RDP-D-T000", "D", SUBSTRING(FORMAT_DATE(NOW(), "YYYYMMDD", "Asia/Bangkok"), 2, 8)), "T", FORMAT_DATE(NOW(), "HHmmss", "Asia/Bangkok"))
+    CALL: nlp_px_pointpriv__redeemprivilegelegacyapi
+      WITH:
+        shortcode: "*550#"
+        transactionID: reg_redeem_trans_id
+        msisdn: reg_mobile
+      AS: reg_redeem_result
+    THEN: reg_submit_route
+    ON_FAILURE:
+      THEN: reg_submit_failed
+  reg_submit_route:
+    REASONING: false
+    SET:
+      reg_redeem_status = TO_STRING(COALESCE(reg_redeem_result.status, "none"))
+    ON_RESULT:
+      - IF: reg_redeem_status == "20000"
+        THEN: reg_submitted
+      - ELSE:
+        THEN: reg_submit_failed
+  reg_submitted:
+    REASONING: false
+    SET:
+      reg_outcome = "submitted"
+    RESPOND: "{{#if lang_th}}ระบบกำลังดำเนินการสมัครสมาชิก AIS Points ให้เบอร์ {{reg_mobile_masked}} ค่ะ กรุณารอรับ SMS ค่ะ{{/if}}{{#if lang_en}}Your AIS Points registration for number {{reg_mobile_masked}} is in process. Please wait for an SMS.{{/if}}"
+    THEN: reg_wrap_up
+  reg_status_error:
+    REASONING: false
+    SET:
+      reg_outcome = "points_error"
+      reg_pts_status = TO_STRING(COALESCE(reg_pts_status, "call_failed"))
+    RESPOND: "{{#if lang_th}}ขออภัยค่ะ ขณะนี้ระบบไม่สามารถให้บริการได้ กรุณาลองใหม่อีกครั้งภายหลังค่ะ คุณลูกค้าสามารถสมัครสมาชิก AIS Points ได้ทางแอป myAIS{{reg_link}} ค่ะ{{/if}}{{#if lang_en}}Sorry, the service is unavailable right now. Please try again later. You can register for AIS Points on the myAIS app{{reg_link}}.{{/if}}"
+    THEN: reg_wrap_up
+  reg_submit_failed:
+    REASONING: false
+    SET:
+      reg_outcome = "submit_error"
+      reg_redeem_status = TO_STRING(COALESCE(reg_redeem_status, "call_failed"))
+    RESPOND: "{{#if lang_th}}ขออภัยค่ะ ขณะนี้ระบบไม่สามารถให้บริการได้ กรุณาลองใหม่อีกครั้งภายหลังค่ะ คุณลูกค้าสามารถสมัครสมาชิก AIS Points ได้ทางแอป myAIS{{reg_link}} ค่ะ{{/if}}{{#if lang_en}}Sorry, the service is unavailable right now. Please try again later. You can register for AIS Points on the myAIS app{{reg_link}}.{{/if}}"
+    THEN: reg_wrap_up
+  reg_wrap_up:
+    REASONING: false
+    CLEAR: [reg_reply]
+    RESPOND: "{{#if reg_otp_note}}{{#if lang_th}}คุณลูกค้าสามารถสมัครสมาชิก AIS Points ได้ด้วยตัวเองผ่านแอป myAIS{{reg_link}} หรือกด *550# แล้วโทรออกจากเบอร์ที่ต้องการสมัครค่ะ {{/if}}{{#if lang_en}}You can register for AIS Points yourself in the myAIS app{{reg_link}} or by dialling *550# from the number you want to register. {{/if}}{{/if}}{{#if lang_th}}มีอะไรให้ช่วยเพิ่มเติมไหมคะ{{/if}}{{#if lang_en}}Is there anything else I can help you with?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          reg_reply = LOWER(TRIM(TO_STRING(COALESCE(input, ""))))
+          conv_lang = IF(reg_reply matches "[ก-๙]", "th", IF(reg_reply matches "[A-Za-z]", "en", conv_lang))
+          lang_th = IF(conv_lang == "en", false, true)
+          lang_en = IF(conv_lang == "en", true, false)
+        THEN: reg_wrap_up_route
+  # Accept = nothing more (checked first: "ขอบคุณ" contains "ขอ"). A question or request = ask more.
+  reg_wrap_up_route:
+    REASONING: false
+    ON_RESULT:
+      - IF: reg_reply matches "ขอบคุณ|ไม่มี|พอแล้ว|แค่นี้|เท่านี้|no thank|nothing|that.s all|that is all|thank"
+        SET:
+          reg_wrap_action = "accept"
+        THEN: reg_sms
+      - IF: reg_reply matches "อยาก|ขอ|ช่วย|เช็ค|ตรวจ|สอบถาม|ถาม|ยังไง|อย่างไร|ไหม|มั้ย|\\?|how|what|want|check|can i|could|help"
+        SET:
+          reg_wrap_action = "ask_more"
+        THEN: reg_sms
+      - IF: reg_reply matches "^ไม่|^no|^nope|โอเค|^ok|^ค่ะ$|^ครับ$"
+        SET:
+          reg_wrap_action = "accept"
+        THEN: reg_sms
+      - ELSE:
+        SET:
+          reg_wrap_action = "ask_more"
+        THEN: reg_sms
+  # After an OTP failure the diagram sends the registration SMS (srps_px__createsmsindividual, sender "AIS") on both Accept and Ask.
+  # TBD: the tool is not imported into this project yet, so the step only records that the SMS is pending.
+  reg_sms:
+    REASONING: false
+    SET:
+      reg_sms_status = IF(reg_outcome == "otp_failed", "pending_tool", "none")
+    ON_RESULT:
+      - IF: reg_wrap_action == "accept"
+        THEN: reg_survey
+      - ELSE:
+        THEN: reg_log_prep
+  reg_survey:
+    REASONING: false
+    ON_RESULT:
+      - IF: reg_survey_enabled == true
+        THEN: reg_survey_show
+      - ELSE:
+        THEN: reg_log_prep
+  # TBD: the survey template is not defined yet.
+  reg_survey_show:
+    REASONING: false
+    THEN: reg_log_prep
+  # Same request parameters as Points_Account log_activity (KOREAI activity-log spec).
+  # TBD: confirm RequestSubTopic for registration; the existing points value is reused.
+  reg_log_prep:
+    REASONING: false
+    SET:
+      reg_log_time = FORMAT_DATE(NOW(), "YYYYMMDD_HHmmss", "Asia/Bangkok")
+      reg_log_created = FORMAT_DATE(NOW(), "DD/MM/YYYY HH:mm:ss", "Asia/Bangkok")
+      reg_log_id = REPLACE(COALESCE(session_id, UNIQUE_ID(32)), "-", "")
+      reg_log_more = REPLACE(REPLACE(REPLACE("XDATEX | XOUTX | XACTX", "XDATEX", reg_log_created), "XOUTX", COALESCE(reg_outcome, "-")), "XACTX", COALESCE(reg_wrap_action, "-"))
+    THEN: reg_log_activity
+  reg_log_activity:
+    REASONING: false
+    CALL: im_px_pointpriv__createexternalactivitylogrequest
+      WITH:
+        InteractionStatus: "Resolved-Completed"
+        Channel: "KOREAI"
+        InteractionStartTime: reg_log_time
+        ExternalInteractionID: reg_log_id
+        AssetNumber: COALESCE(reg_mobile, "")
+        RegistrationDate: reg_log_time
+        ServiceRequestList: {"ServiceRequest": [{"ParameterList": [{"Parameter": [{"Name": "call_TYPE", "Value": "KOREAI"}, {"Name": "Channel", "Value": "KOREAI"}, {"Name": "RequestSubTopic", "Value": "AIS Points Enquiry"}, {"Name": "RequestDetailSubTopic", "Value": reg_outcome}, {"Name": "MoreInfo", "Value": reg_log_more}, {"Name": "Status", "Value": "Completed"}, {"Name": "CreatedDate", "Value": reg_log_created}]}], "RequestType": "EC001", "RequestStatus": "Resolved-Completed", "RequestDescription": "External Activity Log", "RequestTopic": "External Activity Log"}]}
+        CsrId: "KOREAI"
+      AS: reg_log_result
+    THEN: reg_end
+    ON_FAILURE:
+      THEN: reg_log_failed
+  reg_log_failed:
+    REASONING: false
+    SET:
+      reg_log_status = "failed"
+    THEN: reg_end
+  # Routing another request from this isolated flow is not connected yet.
+  reg_end:
+    REASONING: false
+    SET:
+      reg_log_status = COALESCE(reg_log_status, "sent")
+      reg_more = IF(reg_wrap_action == "ask_more", true, false)
+      reg_done = IF(reg_wrap_action == "ask_more", false, true)
+    RESPOND: "{{#if reg_more}}{{#if lang_th}}ขออภัยค่ะ ขณะนี้ยังไม่สามารถช่วยเรื่องอื่นต่อได้ค่ะ{{/if}}{{#if lang_en}}Sorry, I cannot help with another request in this flow yet.{{/if}}{{/if}}{{#if reg_done}}{{#if lang_th}}ขอบคุณที่ติดต่อ AIS ค่ะ{{/if}}{{#if lang_en}}Thank you for contacting AIS.{{/if}}{{/if}}"
+    THEN: COMPLETE

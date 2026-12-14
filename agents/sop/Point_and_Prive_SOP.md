@@ -26,7 +26,7 @@ Covered workflows:
 - **Checking AIS Points balance:** gives the balance and expiry for the customer's number.
 - **Registering for AIS Points:** enrols an AIS number in AIS Points.
 - **AIS Points registration information:** explains registration conditions and terms, then offers a balance check or registration.
-- **Mobile number verification (OTP):** proves the customer owns a number that is not the caller's own number.
+- **Mobile number verification (OTP):** verifies ownership of the number used for a protected flow.
 - **AIS Points problems:** nine problem types after redeeming, with transfer to a human agent or a trouble ticket.
 - **Rewards and privileges information:** campaigns, privileges and points transfer, from knowledge bases and the campaign-list API.
 - **Common wrap-up, SMS and activity log:** the same end of every use case.
@@ -112,7 +112,7 @@ Tell the customer the AIS Points balance and the points that expire soon for a n
 | Has an AIS number | Yes | Yes/no question, decided by fixed TH/EN rules |
 | Current number or another number | Yes | Always asked after any yes |
 | Mobile number | Yes | 10 digits, starts with 0 |
-| OTP | Conditional | Only for "another number" (Section 6) |
+| OTP | Conditional | Required unless a current-number verification is reusable under Section 6 |
 
 ### 3.4 Process Flow
 
@@ -125,7 +125,7 @@ Tell the customer the AIS Points balance and the points that expire soon for a n
 - Never ask "Is 09x your current number?".
 
 **Step 3a: Current number**
-- Ask for the 10-digit number. Validate the format. No OTP.
+- Obtain and validate the 10-digit number. Verify it by OTP before the points lookup unless the current-number verification is reusable under Section 6.
 
 **Step 3b: Another number**
 - Ask for the 10-digit number and say an OTP will be sent by SMS. Hand off to AIS_Pnp_OTP_Agent (Section 6).
@@ -239,8 +239,8 @@ Explain AIS Points registration, business conditions and terms, then check point
 **Step 2: Ask "Do you already have a mobile number registered with AIS?"**
 
 **Step 3a: Yes**
-- Ask "Please enter your 10-digit mobile number." No OTP.
-- Call the points API. Results follow use case 2 (Section 4, Step 1).
+- Ask "Please enter your 10-digit mobile number." Verify ownership as specified in Section 6 before calling the points API.
+- Results follow use case 2 (Section 4, Step 1).
 
 **Step 3b: No**
 - Ask "Are you interested in registering for AIS Points membership?"
@@ -266,7 +266,7 @@ Explain AIS Points registration, business conditions and terms, then check point
 Prove the customer owns a number before showing or changing its data.
 
 ### 6.2 Trigger Conditions
-- HANDOFF from Points_Account (or Rewards) with otp_mobile set, when the number is not the caller's own number.
+- HANDOFF from an authorized caller with otp_mobile set, when the number requires ownership verification.
 
 ### 6.3 Required Information
 
@@ -277,7 +277,7 @@ Prove the customer owns a number before showing or changing its data.
 
 ### 6.4 Process Flow
 
-**Step 1:** If this number was already verified in this session, return success.
+**Step 1:** Reuse a verified current number only when it is the same number in the same session and less than 10 minutes have elapsed since successful verification. Reject missing or future verification timestamps. Other numbers require a new verification and are not retained for reuse. Never retain the OTP code for reuse.
 
 **Step 2: Send the OTP**
 - Imported tool: `gsso_px_pointpriv__sendotpviasmsoremail`. Confirm its input and response schema before implementation.
@@ -380,6 +380,8 @@ Answer questions about AIS Points campaigns, privileges, programme rules and poi
 | Transfer direction | Conditional | AIS transfer or partner transfer |
 
 ### 8.4 Process Flow
+
+Working-draft deviation approved by the user: Food Delivery uses the campaign-list API, with the KB for deeplinks and fallback. The original process below remains the SOP baseline; production contracts and behavior still require confirmation.
 
 **Step 1:** Understand the turn and pick the language.
 **Step 2:** Pick the use case. For premium delivery, lucky draw, entertainment and telecom packages, use imported tool `nlp_px_pointpriv__getcampaignlistlegacyapi` after confirming its request/response contract. Otherwise search the knowledge base.

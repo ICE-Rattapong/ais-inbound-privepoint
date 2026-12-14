@@ -1,6 +1,6 @@
 # AIS_PnP_Points_Account
 
-Status: Draft design. Source: [Point and Privilege SOP](../sop/Point_and_Prive_SOP.md), sections 3-6, 9-11.
+Status: Working draft, compiled with warnings, not published or deployed. Source: [Point and Privilege SOP](../sop/Point_and_Prive_SOP.md), sections 3-6, 9-11.
 
 ## Responsibilities
 
@@ -13,3 +13,39 @@ Status: Draft design. Source: [Point and Privilege SOP](../sop/Point_and_Prive_S
 ## Dependencies and open items
 
 The project lists imported points, profile, registration, OTP and activity-log tools. Their response contracts, required parameter sources, SMS and knowledge-base capabilities, and `AIS_POINTS_ACCOUNT_LINK` must be confirmed before implementation. Exact re-ask limits and the registration API confirmation SMS responsibility require confirmation where the SOP marks them unspecified or open.
+
+The current Front Door draft routes registration and balance requests here instead of to a separate Register Point agent. Thai and English registration requests and a balance request reached this agent in Studio; no OTP or registration was submitted. The latest draft adds an explicit-confirmation guard before the registration call; its full flow remains unverified. The existing `PA_TEST_OTP_BYPASS_NUMBERS` bypass must be removed from both code and configuration before production.
+## Subscription account check (v0.5.0, applied to the platform)
+
+At the user's direction, after OTP verification (or reuse of a number verified in this session within 10 minutes) and before the points call, the flow calls `atn_px_pointpriv__getsubscriptionaccountinformation` with the 66-prefixed number, `channel` and `username` `IVRACC`, and the session ID as `correlationId`.
+
+- `resultCode` `20000` with `resultData.subscriptionAccount.subscriptionState`: keep only the state (`pb_sub_state`, `_meta.pnp_sub_state`), clear the raw result, and continue to the points check.
+- `20000` without a subscription account, or a `4xxxx` code: treat as no data and go to Check Customer Profile (`check_profile`, v0.6.0).
+- Any other result or a tool error: service unavailable.
+
+A live probe with the test number returned the result at the top level (`resultCode` `20000`, state `Active`). TBD: the exact ATN "no data" code, and whether `IVRACC` is the approved channel/username (the inventory example uses `KOREAI`).
+
+### Registration offer answer (applied to the platform)
+- `not_registered` now reads the customer's reply (`ON_INPUT` → `pre_label` → `route_reply`).
+  - Yes → `reg_yes` → `redeem_register` (`*550#`) → `registered` → "anything else?".
+  - No → `register_declined` → `ask_wrap_up` → "anything else?" (verified live).
+
+## Check Customer Profile before the registration question (v0.6.0, applied to the platform)
+
+Merged from the `AIS_Points_Registration_101` test agent after per-branch tests without OTP (see `agents/points-registration/tests/registration_test_cases.md`). The test lines and the OTP bypass were not carried over, and the `REG_TEST_OTP_BYPASS_NUMBERS` config variable was deleted.
+
+- Points `20012`/`20021` (not a member), or subscription "no data" → `check_profile` calls `atn_px_pointpriv__getsubscriptionprofilebymobileorsim` (`IVRACC`, session ID as `correlationId`). Only the code, state and category are kept; the raw profile is cleared.
+- `4xxxx` → `join_ais`: "เบอร์ … ไม่ใช่เบอร์ AIS ค่ะ ขอเชิญคุณลูกค้าร่วมเป็นลูกค้า AIS …" → "anything else?".
+- Other code, missing state/category, or tool error → `register_myais`: service unavailable with the myAIS registration suggestion.
+- State not `Active` → `reg_not_in_service`. Category not `residential` → `corporate_info` (KB text TBD).
+- Active residential → `not_registered`: "เบอร์ … ยังไม่ได้เป็นสมาชิก AIS Points ต้องการสมัครสมาชิกไหมคะ".
+- Yes → `redeem_register` → `registered`: "ระบบกำลังดำเนินการสมัครสมาชิก AIS Points ให้เบอร์ … ค่ะ กรุณารอรับ SMS ค่ะ". A registration failure now goes to `register_myais`.
+- TBD: exact non-AIS code, corporate KB text, live check of the merged flow with a real OTP.
+
+## Campaign redeem handed over by Product Information (v0.8.0 to v0.8.1, applied to the platform)
+
+- `rdm_entry` takes `redeem_shortcode`, `redeem_name` and `redeem_points` from AIS_PnP_Product_Information. Then it runs the current/other-number and OTP steps, `rdm_confirm`, and `rdm_redeem` (`redeemprivilegelegacyapi`, shortcode = ussdNo), ending in `rdm_success`, `rdm_failed` or `rdm_declined`.
+- v0.8.1 adds a **TEST-only** OTP bypass in `otp_start`. Numbers listed in the Studio config variable `PA_TEST_OTP_BYPASS_NUMBERS` are marked verified without sending an OTP (`otp_reason = "test_bypass"`).
+  - Delete the config variable after testing.
+  - Remove the bypass before production.
+- Redeem error codes are TBD. A test on 2026-12-11 returned `E:04309` "UNLUCKY" and went to `rdm_failed`.
