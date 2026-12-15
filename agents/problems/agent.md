@@ -10,6 +10,8 @@ Status: Draft design. Source: [Point and Privilege SOP](../sop/Point_and_Prive_S
 - For problem 3, transfer only for a same-day redemption more than 15 minutes ago. For a balance request inside a problem, hand off to `AIS_PnP_Points_Account`.
 - Use the section 9 wrap-up and the SOP's 300-second idle timeout.
 
+In the local closing-flow draft, an acknowledgement leads to a thank-you, feedback when enabled, and then an activity-log attempt. One direct text trial exercised the non-AIS branch and closing sequence; the platform draft was restored afterward. Other problem paths, new-topic routing, voice and package validation remain unverified.
+
 ## Dependencies and open items
 
 The project lists imported profile, trouble-ticket and activity-log tools. Confirm their contracts and required parameter sources, and the availability of knowledge-base, transfer, SMS and `MYAIS_CODE_INFO_LINK` before implementation. Re-ask limits and missing campaign-specific rules remain TBD.

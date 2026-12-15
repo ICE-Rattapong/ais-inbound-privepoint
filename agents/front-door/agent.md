@@ -1,6 +1,6 @@
 # AIS_PnP_Front_Door
 
-Status: v0.6.0 working draft, compiled with warnings, not published or deployed. Source: [Point and Privilege SOP](../sop/Point_and_Prive_SOP.md), sections 1, 2, 9 and 11.
+Status: Local ABL synchronized with the Artemis v0.4.0 working draft, not published or deployed. The common return-to-Front-Door flow remains unverified. Source: [Point and Privilege SOP](../sop/Point_and_Prive_SOP.md), sections 1, 2, 9 and 11.
 
 ## Purpose and routing
 
@@ -11,7 +11,7 @@ The intended topology has five agents: Front Door, Points Account, Rewards & Pri
 - Product information, rewards and privileges requests go to `AIS_PnP_Rewards_Privileges`. This includes the former Product Information categories.
 - Greetings, balance, registration, and all other requests go to `AIS_PnP_Points_Account`.
 - An inability to check points is problem 4, even without the USSD code; problem intent takes priority over balance mentions.
-- The legacy Product Information and Register Point agents still exist, but Front Door v0.6.0 has no direct handoff to either.
+- The legacy Product Information and Register Point agents still exist, but the current Front Door draft has no direct handoff to either.
 
 ## Constraints and dependencies
 
@@ -20,7 +20,7 @@ The intended topology has five agents: Front Door, Points Account, Rewards & Pri
 - Actual Chat and Voice channel mappings and transfer behavior remain TBD. The draft gate allows `web_debug`, `chat`, `voice`, `voice_gateway` and `telephony`; do not assume these values are trustworthy or complete.
 - The all-route unknown-channel safe stop remains unverified. A CLI registration test asked for the channel, but its actual channel and handoff trace were not established.
 
-## v0.6.0 working draft
+## Historical v0.6.0 test observations
 
 Studio tests routed Thai and English registration and a balance request to Points Account, a LINE Sticker request and Food Delivery request to Rewards, and an undelivered parcel to Problems. No OTP or registration was submitted. A Thai request to transfer points instead routed to Points Account and received a generic scope response. A registration-conditions question routed to Rewards instead of Points Account. Routing is not yet reliable. Voice and end-to-end flows remain unverified.
 

@@ -2,7 +2,7 @@
 
 Status: v0.2.0 working draft, updated and compiled in Artemis with warnings, not published or deployed. Points-transfer clarification remains broken. Source: [Point and Privilege SOP](../sop/Point_and_Prive_SOP.md), sections 6, 8, 9 and 11.
 
-On 2026-12-14, the Artemis working draft was updated to hand membership, eligibility, business-condition and T&C questions to Points Account. It compiled with warnings and was read back; the existing Studio session still used the previous Rewards instructions, so the new handoff has not been verified at runtime. The local ABL is not synchronized with this platform draft.
+The local ABL has been synchronized with the current Artemis draft, including the newer SMS handling. The common return-to-Front-Door flow remains unverified. An earlier update to hand membership, eligibility, business-condition and T&C questions to Points Account was compiled but not verified in the existing Studio session.
 
 ABL: [AIS_PnP_Rewards_Privileges.agent.abl](abl/workflows/AIS_PnP_Rewards_Privileges.agent.abl).
 
@@ -11,11 +11,11 @@ ABL: [AIS_PnP_Rewards_Privileges.agent.abl](abl/workflows/AIS_PnP_Rewards_Privil
 - Handle campaign, privilege, programme-rule and points-transfer information in the customer's language.
 - Includes the former Product Information categories. For AIS Package, Premium Delivery, Entertainment, Food Delivery and Lucky Draw, use the campaign-list API; use the knowledge base for deeplinks and Food fallback. Other topics use the knowledge base. Show only offers supported by returned information.
 - A request to redeem an API campaign is handed to Points Account for OTP, confirmation and redemption. This is a user-approved deviation from SOP 8.5; Rewards does not redeem directly.
-- The FLOW implements wrap-up and an activity-log call. SMS is not implemented because its server is not registered.
+- The FLOW implements wrap-up, an activity-log call, and gated information-link SMS for Food Delivery, LINE Sticker, electric appliances and Lucky Draw. Lucky Draw SMS additionally requires campaign-list status `20000`. These newer SMS paths require runtime verification.
 
 ## Dependencies and open items
 
-Confirm the activity-log asset number, production channel values, SMS availability and sequence, and Rewards idle timeout. Replace mock KB data and STG links before production. Remove the Points Account OTP test bypass before production. Compiler warnings, including tool signature differences and the reply-classification step's input ownership, still require review.
+Confirm the activity-log asset number, production channel values, SMS availability and sequence, and Rewards idle timeout. Replace mock KB data and STG links before production. Remove the Points Account OTP test bypass before production. Compiler warnings, including tool signature differences and the reply-classification step's input ownership, still require review. In the latest temporary routing trial, an initial general rewards question reached Rewards but was then handed to Points and ultimately produced a generic error; the requested topic-switch test was not reached.
 
 ## Studio test observations
 
