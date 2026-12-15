@@ -1,0 +1,122 @@
+AGENT: AIS_Profile_Check_Test
+VERSION: "0.1.0"
+DESCRIPTION: "TEST ONLY - type a mobile number to call getSubscriptionProfileByMobileOrSim and see the classification fields used by AIS_Points_Registration_101. Delete after testing."
+LANGUAGE: th
+GOAL: "Let developers test the subscriber profile API with a number typed in chat."
+PERSONA: |
+  Test tool.
+LIMITATIONS:
+  - "TEST ONLY. Do not expose this agent to customers."
+  - "Show only classification fields; never show names, IDs, addresses or the raw payload in chat."
+  - "Do not invoke tools from a reasoning step."
+INSTRUCTIONS: |
+  Ask for a number, call the profile API, show the classification fields and the outcome that
+  AIS_Points_Registration_101 v0.3.0 would choose, then ask for the next number.
+MEMORY:
+  session:
+    - name: pt_mobile
+      type: string
+      MODEL_VISIBLE: false
+    - name: pt_masked
+      type: string
+      MODEL_VISIBLE: false
+    - name: pt_result
+      type: object
+      MODEL_VISIBLE: false
+    - name: pt_code
+      type: string
+      MODEL_VISIBLE: false
+    - name: pt_desc
+      type: string
+      MODEL_VISIBLE: false
+    - name: pt_state
+      type: string
+      MODEL_VISIBLE: false
+    - name: pt_cat
+      type: string
+      MODEL_VISIBLE: false
+    - name: pt_subcat
+      type: string
+      MODEL_VISIBLE: false
+    - name: pt_classify
+      type: string
+      MODEL_VISIBLE: false
+    - name: pt_charge
+      type: string
+      MODEL_VISIBLE: false
+    - name: pt_outcome
+      type: string
+      MODEL_VISIBLE: false
+  persistent: []
+TOOLS:
+  atn_px_pointpriv__getsubscriptionprofilebymobileorsim(channel: string, status?: string, imsi?: string, mobileNo?: string, username: string, filter?: string, sim?: string, correlationId: string) -> object
+    description: "Retrieve the subscriber profile. Called only by the FLOW."
+    confirm: never
+    store_result: false
+FLOW:
+  entry_point: pt_ask
+  steps:
+    - pt_ask
+    - pt_validate
+    - pt_invalid
+    - pt_call
+    - pt_read
+    - pt_show
+    - pt_fail
+  pt_ask:
+    REASONING: false
+    CLEAR: [pt_mobile, pt_result, pt_code, pt_desc, pt_state, pt_cat, pt_subcat, pt_classify, pt_charge, pt_outcome]
+    RESPOND: "[TEST] พิมพ์หมายเลขโทรศัพท์ 10 หลักเพื่อทดสอบ getSubscriptionProfileByMobileOrSim"
+    ON_INPUT:
+      - IF: always
+        SET:
+          pt_mobile = COALESCE(REGEX_EXTRACT(REGEX_REPLACE(REGEX_REPLACE(TO_STRING(input), "[^0-9]", ""), "^66([0-9]{9})$", "0$1"), "^0[0-9]{9}$"), "")
+        THEN: pt_validate
+  pt_validate:
+    REASONING: false
+    ON_RESULT:
+      - IF: pt_mobile matches "^0[0-9]{9}$"
+        THEN: pt_call
+      - ELSE:
+        THEN: pt_invalid
+  pt_invalid:
+    REASONING: false
+    RESPOND: "หมายเลขไม่ถูกต้อง"
+    THEN: pt_ask
+  pt_call:
+    REASONING: false
+    SET:
+      pt_masked = MASK(pt_mobile, "3*3")
+    CALL: atn_px_pointpriv__getsubscriptionprofilebymobileorsim
+      WITH:
+        channel: "IVRACC"
+        username: "IVRACC"
+        mobileNo: pt_mobile
+        correlationId: COALESCE(session_id, UNIQUE_ID(32))
+      AS: pt_result
+    THEN: pt_read
+    ON_FAILURE:
+      THEN: pt_fail
+  pt_read:
+    REASONING: false
+    SET:
+      pt_code = TO_STRING(COALESCE(pt_result.resultCode, "none"))
+      pt_desc = TO_STRING(COALESCE(pt_result.resultDescription, "-"))
+      pt_state = TO_STRING(COALESCE(pt_result.resultData.subScriptionProfile.subscriptionState, ""))
+      pt_cat = TO_STRING(COALESCE(pt_result.resultData.subScriptionProfile.ds3customerCategory, ""))
+      pt_subcat = TO_STRING(COALESCE(pt_result.resultData.subScriptionProfile.ds3customerSubCategory, ""))
+      pt_classify = TO_STRING(COALESCE(pt_result.resultData.subScriptionProfile.classifyCode, ""))
+      pt_charge = TO_STRING(COALESCE(pt_result.resultData.subScriptionProfile.chargeType, ""))
+    THEN: pt_show
+  # Same rules as AIS_Points_Registration_101 reg_profile_route.
+  pt_show:
+    REASONING: false
+    CLEAR: [pt_result]
+    SET:
+      pt_outcome = IF(pt_code matches "^4[0-9]{4}$", "non_ais", IF(pt_code != "20000", "profile_error", IF(pt_state == "" OR pt_cat == "", "profile_error", IF(LOWER(pt_state) != "active", "not_in_service", IF(LOWER(pt_cat) != "residential", "corporate", "register")))))
+    RESPOND: "เบอร์ {{pt_masked}} | resultCode={{pt_code}} ({{pt_desc}}) | subscriptionState={{pt_state}} | ds3customerCategory={{pt_cat}} | ds3customerSubCategory={{pt_subcat}} | classifyCode={{pt_classify}} | chargeType={{pt_charge}} | ผลที่ Registration agent จะเลือก: {{pt_outcome}}"
+    THEN: pt_ask
+  pt_fail:
+    REASONING: false
+    RESPOND: "เรียก tool ไม่สำเร็จ (ON_FAILURE) -> Registration agent จะเลือก: profile_error"
+    THEN: pt_ask

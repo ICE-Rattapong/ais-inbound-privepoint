@@ -122,6 +122,8 @@ FLOW:
     - transfer_say
     - ask_wrap_up
     - wrap_end
+    - feedback_gate
+    - feedback_survey
     - wrap_more
     - wrap_new
     - log_prep
@@ -915,6 +917,23 @@ FLOW:
     SET:
       pr_after = "end"
       pr_log_reason = "Customer acknowledged"
+    RESPOND: "{{#if lang_th}}ขอบคุณที่ติดต่อ AIS ค่ะ{{/if}}{{#if lang_en}}Thank you for contacting AIS.{{/if}}"
+    THEN: feedback_gate
+
+  feedback_gate:
+    REASONING: false
+    ON_RESULT:
+      - IF: config.AIS_POINTS_FEEDBACK_ENABLED == "true"
+        THEN: feedback_survey
+      - ELSE:
+        THEN: log_prep
+
+  feedback_survey:
+    REASONING: false
+    RESPOND: "{{#if lang_th}}รบกวนประเมินการให้บริการ AIS Points ค่ะ{{/if}}{{#if lang_en}}Please rate your AIS Points support experience.{{/if}}"
+    RICH_CONTENT:
+      FEEDBACK:
+        FEEDBACK_TEMPLATE: "Survey_template"
     THEN: log_prep
 
   wrap_more:
@@ -984,6 +1003,8 @@ FLOW:
         THEN: back_to_router
       - IF: pr_after == "router"
         THEN: back_to_router
+      - IF: pr_after == "end"
+        THEN: COMPLETE
       - ELSE:
         THEN: close_thanks
 

@@ -1,5 +1,5 @@
 SUPERVISOR: AIS_PnP_Front_Door
-VERSION: "0.6.0"
+VERSION: "0.4.0"
 DESCRIPTION: "Local draft. Routing, input availability and channel context require verification; do not deploy."
 GOAL: "Route AIS Points and privileges requests to the appropriate specialist without answering directly."
 
@@ -23,6 +23,7 @@ HANDOFF:
   - TO: AIS_PnP_Rewards_Privileges
     WHEN: (session.channel == "web_debug" OR session.channel == "chat" OR session.channel == "voice" OR session.channel == "voice_gateway" OR session.channel == "telephony") AND (intent.category == "product_information_request" OR intent.category == "rewards_privileges_request") AND NOT (input matches "(?i).*(parcel|tracking|พัสดุ|ตีกลับ|ชำรุด|ยังไม่ได้รับ|not received).*") AND (intent.category == "product_information_request" OR NOT (input matches "(?i).*(parcel|deliver|tracking|พัสดุ|จัดส่ง|ตีกลับ|ชำรุด|ยังไม่ได้รับ).*") OR input matches "(?i).*(food|grab|line ?man|อาหาร|sticker|สติกเกอร์|package|แพ็กเกจ|แพ็คเกจ|entertain|บันเทิง|lucky|ลุ้น|ชิงโชค|appliance|เครื่องใช้ไฟฟ้า|premium delivery|transfer point|โอนพอยท์|โอนคะแนน|โอนแต้ม).*")
     CONTEXT:
+      pass: [verified_msisdn]
       history: full
     EXPECT_RETURN: false
   - TO: AIS_PnP_Points_Account
@@ -30,3 +31,9 @@ HANDOFF:
     CONTEXT:
       history: full
     EXPECT_RETURN: false
+
+MEMORY:
+  session:
+    - name: verified_msisdn
+      type: string
+      READONLY: true
