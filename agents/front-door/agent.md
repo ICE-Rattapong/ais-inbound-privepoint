@@ -2,9 +2,13 @@
 
 Status: Local ABL synchronized with the Artemis v0.4.0 working draft, not published or deployed. The common return-to-Front-Door flow remains unverified. Source: [Point and Privilege SOP](../sop/Point_and_Prive_SOP.md), sections 1, 2, 9 and 11.
 
+## Local Text topic switching
+
+The local Text routes to all three specialists are configured to return the latest customer message on a switch. Replay routes do not rely on the previous intent category or pass a verified number. The earlier parcel-to-LINE Sticker trial verified one path using a narrower draft. The combined draft compiled, but the first Points-to-Info switch did not show Front Door resuming and returned a generic error. See [Routing](./routing.md) for the trial results and acceptance cases.
+
 ## Purpose and routing
 
-The intended topology has five agents: Front Door, Points Account, Rewards & Privileges, Problems and OTP. The supervisor routes to the three domain specialists; OTP is a shared specialist. Handoffs use full history and `EXPECT_RETURN false`.
+The intended topology has five agents: Front Door, Points Account, Rewards & Privileges, Problems and OTP. The supervisor routes to the three domain specialists with full history. The local Text handoffs expect a return; Voice handoffs do not. OTP remains a shared specialist.
 
 - Human-agent requests and points problems go to `AIS_PnP_Problems`.
 - Rewards requests containing the SOP's parcel or delivery keywords go to `AIS_PnP_Problems`.

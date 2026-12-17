@@ -12,28 +12,125 @@ INTENTS:
   product_information_request: "The customer asks what can be redeemed, how many points it costs, the myAIS link, or wants to redeem, for these AIS Points categories: AIS Package, Premium Delivery, Entertainment, Food Delivery (Grab, LINE MAN, food discounts), Lucky Draw, LINE Sticker, electric appliances, or transferring points in or out (for example from a bank). 'Delivery' in Food Delivery or Premium Delivery is an offer category, not a delivery problem."
   rewards_privileges_request: "The customer asks about other offers, rewards, privileges or programme rules not covered by product_information_request."
   registration_request: "The customer wants to register or sign up for AIS Points membership. This is not a request for registration information, eligibility, terms, or help with a registration problem."
-  any_request: "The customer asks about balance, AIS Points registration information, another AIS service, or greets the assistant."
+  any_request: "The customer asks about balance, how to register for AIS Points or its membership conditions without asking to register now, another AIS service, or greets the assistant."
 
 HANDOFF:
   - TO: AIS_PnP_Problems
-    WHEN: (session.channel == "web_debug" OR session.channel == "chat" OR session.channel == "voice" OR session.channel == "voice_gateway" OR session.channel == "telephony") AND (intent.category == "human_agent_request" OR intent.category == "pnp_problem_request" OR ((intent.category == "rewards_privileges_request" OR intent.category == "product_information_request") AND input matches "(?i).*(parcel|tracking|พัสดุ|ตีกลับ|ชำรุด|ยังไม่ได้รับ|not received).*") OR (intent.category == "rewards_privileges_request" AND input matches "(?i).*(parcel|deliver|tracking|พัสดุ|จัดส่ง|ตีกลับ|ชำรุด|ยังไม่ได้รับ).*" AND NOT (input matches "(?i).*(food|grab|line ?man|อาหาร|sticker|สติกเกอร์|package|แพ็กเกจ|แพ็คเกจ|entertain|บันเทิง|lucky|ลุ้น|ชิงโชค|appliance|เครื่องใช้ไฟฟ้า|premium delivery|transfer point|โอนพอยท์|โอนคะแนน|โอนแต้ม).*")))
+    WHEN: "the latest request reports a problem or complaint, asks to investigate a redeemed reward that is missing or damaged, or asks to speak to a person; ignore a previous problem explicitly put aside"
+    ENABLED_WHEN: pnp_switch_pending == true AND (session.channel == "web_debug" OR session.channel == "chat")
+    CONTEXT:
+      set:
+        pnp_switch_enabled: true
+        pnp_switch_pending: false
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+  - TO: AIS_PnP_Rewards_Privileges
+    WHEN: "the latest request asks about offers, rewards, privileges, or redemption, rather than investigating a problem or checking the customer's points balance or membership"
+    ENABLED_WHEN: pnp_switch_pending == true AND (session.channel == "web_debug" OR session.channel == "chat")
+    CONTEXT:
+      set:
+        pnp_switch_enabled: true
+        pnp_switch_pending: false
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+  - TO: AIS_PnP_Points_Account
+    WHEN: "the latest request asks to check a points balance, expiring points, AIS Points membership or registration, or how to register, rather than reporting a problem with one of those tasks"
+    ENABLED_WHEN: pnp_switch_pending == true AND (session.channel == "web_debug" OR session.channel == "chat")
+    CONTEXT:
+      set:
+        pnp_switch_enabled: true
+        pnp_switch_pending: false
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+  - TO: AIS_PnP_Problems
+    ENABLED_WHEN: pnp_switch_pending IS NOT SET OR pnp_switch_pending == false
+    WHEN: (session.channel == "web_debug" OR session.channel == "chat") AND (intent.category == "human_agent_request" OR intent.category == "pnp_problem_request" OR ((intent.category == "rewards_privileges_request" OR intent.category == "product_information_request") AND input matches "(?i).*(parcel|tracking|พัสดุ|ตีกลับ|ชำรุด|ยังไม่ได้รับ|not received).*") OR (intent.category == "rewards_privileges_request" AND input matches "(?i).*(parcel|deliver|tracking|พัสดุ|จัดส่ง|ตีกลับ|ชำรุด|ยังไม่ได้รับ).*" AND NOT (input matches "(?i).*(food|grab|line ?man|อาหาร|sticker|สติกเกอร์|package|แพ็กเกจ|แพ็คเกจ|entertain|บันเทิง|lucky|ลุ้น|ชิงโชค|appliance|เครื่องใช้ไฟฟ้า|premium delivery|transfer point|โอนพอยท์|โอนคะแนน|โอนแต้ม).*")))
+    CONTEXT:
+      set:
+        pnp_switch_enabled: true
+        pnp_switch_pending: false
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+  - TO: AIS_PnP_Rewards_Privileges
+    ENABLED_WHEN: pnp_switch_pending IS NOT SET OR pnp_switch_pending == false
+    WHEN: (session.channel == "web_debug" OR session.channel == "chat") AND (intent.category == "product_information_request" OR intent.category == "rewards_privileges_request") AND NOT (input matches "(?i).*(parcel|tracking|พัสดุ|ตีกลับ|ชำรุด|ยังไม่ได้รับ|not received).*") AND (intent.category == "product_information_request" OR NOT (input matches "(?i).*(parcel|deliver|tracking|พัสดุ|จัดส่ง|ตีกลับ|ชำรุด|ยังไม่ได้รับ).*") OR input matches "(?i).*(food|grab|line ?man|อาหาร|sticker|สติกเกอร์|package|แพ็กเกจ|แพ็คเกจ|entertain|บันเทิง|lucky|ลุ้น|ชิงโชค|appliance|เครื่องใช้ไฟฟ้า|premium delivery|transfer point|โอนพอยท์|โอนคะแนน|โอนแต้ม).*")
+    CONTEXT:
+      set:
+        pnp_switch_enabled: true
+        pnp_switch_pending: false
+      pass: [verified_msisdn]
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+  - TO: AIS_PnP_Points_Account
+    ENABLED_WHEN: pnp_switch_pending IS NOT SET OR pnp_switch_pending == false
+    WHEN: (session.channel == "web_debug" OR session.channel == "chat") AND intent.category != "human_agent_request" AND intent.category != "pnp_problem_request" AND intent.category != "rewards_privileges_request" AND intent.category != "product_information_request"
+    CONTEXT:
+      set:
+        pnp_switch_enabled: true
+        pnp_switch_pending: false
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+  - TO: AIS_PnP_Problems
+    ENABLED_WHEN: session.channel == "voice" OR session.channel == "voice_gateway" OR session.channel == "telephony"
+    WHEN: (intent.category == "human_agent_request" OR intent.category == "pnp_problem_request" OR ((intent.category == "rewards_privileges_request" OR intent.category == "product_information_request") AND input matches "(?i).*(parcel|tracking|พัสดุ|ตีกลับ|ชำรุด|ยังไม่ได้รับ|not received).*") OR (intent.category == "rewards_privileges_request" AND input matches "(?i).*(parcel|deliver|tracking|พัสดุ|จัดส่ง|ตีกลับ|ชำรุด|ยังไม่ได้รับ).*" AND NOT (input matches "(?i).*(food|grab|line ?man|อาหาร|sticker|สติกเกอร์|package|แพ็กเกจ|แพ็คเกจ|entertain|บันเทิง|lucky|ลุ้น|ชิงโชค|appliance|เครื่องใช้ไฟฟ้า|premium delivery|transfer point|โอนพอยท์|โอนคะแนน|โอนแต้ม).*")))
     CONTEXT:
       history: full
     EXPECT_RETURN: false
   - TO: AIS_PnP_Rewards_Privileges
-    WHEN: (session.channel == "web_debug" OR session.channel == "chat" OR session.channel == "voice" OR session.channel == "voice_gateway" OR session.channel == "telephony") AND (intent.category == "product_information_request" OR intent.category == "rewards_privileges_request") AND NOT (input matches "(?i).*(parcel|tracking|พัสดุ|ตีกลับ|ชำรุด|ยังไม่ได้รับ|not received).*") AND (intent.category == "product_information_request" OR NOT (input matches "(?i).*(parcel|deliver|tracking|พัสดุ|จัดส่ง|ตีกลับ|ชำรุด|ยังไม่ได้รับ).*") OR input matches "(?i).*(food|grab|line ?man|อาหาร|sticker|สติกเกอร์|package|แพ็กเกจ|แพ็คเกจ|entertain|บันเทิง|lucky|ลุ้น|ชิงโชค|appliance|เครื่องใช้ไฟฟ้า|premium delivery|transfer point|โอนพอยท์|โอนคะแนน|โอนแต้ม).*")
+    ENABLED_WHEN: session.channel == "voice" OR session.channel == "voice_gateway" OR session.channel == "telephony"
+    WHEN: (intent.category == "product_information_request" OR intent.category == "rewards_privileges_request") AND NOT (input matches "(?i).*(parcel|tracking|พัสดุ|ตีกลับ|ชำรุด|ยังไม่ได้รับ|not received).*") AND (intent.category == "product_information_request" OR NOT (input matches "(?i).*(parcel|deliver|tracking|พัสดุ|จัดส่ง|ตีกลับ|ชำรุด|ยังไม่ได้รับ).*") OR input matches "(?i).*(food|grab|line ?man|อาหาร|sticker|สติกเกอร์|package|แพ็กเกจ|แพ็คเกจ|entertain|บันเทิง|lucky|ลุ้น|ชิงโชค|appliance|เครื่องใช้ไฟฟ้า|premium delivery|transfer point|โอนพอยท์|โอนคะแนน|โอนแต้ม).*")
     CONTEXT:
       pass: [verified_msisdn]
       history: full
     EXPECT_RETURN: false
   - TO: AIS_PnP_Points_Account
-    WHEN: (session.channel == "web_debug" OR session.channel == "chat" OR session.channel == "voice" OR session.channel == "voice_gateway" OR session.channel == "telephony") AND intent.category != "human_agent_request" AND intent.category != "pnp_problem_request" AND intent.category != "rewards_privileges_request" AND intent.category != "product_information_request"
+    ENABLED_WHEN: session.channel == "voice" OR session.channel == "voice_gateway" OR session.channel == "telephony"
+    WHEN: intent.category != "human_agent_request" AND intent.category != "pnp_problem_request" AND intent.category != "rewards_privileges_request" AND intent.category != "product_information_request"
     CONTEXT:
       history: full
     EXPECT_RETURN: false
 
 MEMORY:
   session:
+    - name: pnp_switch_pending
+      type: boolean
+      READONLY: true
+      MODEL_VISIBLE: false
     - name: verified_msisdn
       type: string
       READONLY: true
+
+RETURN_HANDLERS:
+  replay_topic_switch:
+    CLEAR: [pnp_switch_pending]
+    RESUME_INTENT_WHEN: pnp_switch_pending == true

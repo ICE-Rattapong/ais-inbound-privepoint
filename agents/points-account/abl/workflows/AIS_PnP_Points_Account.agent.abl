@@ -80,6 +80,7 @@ MEMORY:
     - redeem_points
     - conv_lang
     - pb_answer
+    - pb_switch_reply
     - pb_kb_answer
     - pb_closing
     - pb_kb_voice
@@ -123,6 +124,14 @@ MEMORY:
     - back_to_router
 
   router:
+    - name: pnp_switch_enabled
+      type: boolean
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: pnp_switch_pending
+      type: boolean
+      READONLY: true
+      MODEL_VISIBLE: false
     REASONING: true
       type: string
       READONLY: true
@@ -187,6 +196,8 @@ HANDOFF:
   - TO: AIS_PnP_Rewards_Privileges
     WHEN: usecase == "rewards"
     CONTEXT:
+      set:
+        pnp_switch_enabled: false
       pass: [conv_lang]
       summary: "The customer asks about AIS campaigns, privileges, appliance rewards, LINE Sticker rewards or general AIS Points product information."
       history: full
@@ -194,6 +205,8 @@ HANDOFF:
   - TO: AIS_PnP_Problems
     WHEN: usecase == "problem"
     CONTEXT:
+      set:
+        pnp_switch_enabled: false
       pass: [conv_lang, pb_mobile]
       summary: "The customer reports a problem with AIS Points, a privilege, a code or a premium delivery."
       history: full
@@ -245,6 +258,12 @@ FLOW:
     - number_entry
     - scan_found
     - pre_label
+    - number_choice_gate
+    - classify_topic_switch
+    - route_topic_switch
+    - log_topic_switch
+    - return_topic
+    - ask_new_topic
     - ask_has_number
     - ask_number_choice
     - ask_uc3_number
@@ -283,6 +302,8 @@ FLOW:
     - wrap_end
     - wrap_end_generate
     - wrap_end_say
+    - wrap_more
+    - wrap_new
     - wrap_sms
     - reg_not_in_service
     - profile_route
@@ -425,6 +446,8 @@ FLOW:
     REASONING: true
     GOAL: |
       First detect the language of the customer's latest message and set conv_lang to "th" for Thai or "en" for English.
+      A question about how to register or an explicit information-only request is "registration_info", even if it mentions signing up.
+      Do not select "registration_check" unless the customer actually requests registration now.
       If the latest message asks about the customer's own AIS points balance or remaining AIS points, in any wording,
       in Thai or English (for example "เช็คพอยท์", "เช็คคะแนน AIS", "คะแนนเหลือเท่าไหร่", "พอยท์คงเหลือ", "AIS Points เหลือเท่าไร",
       "check my AIS points", "how many points do I have", "points balance", "remaining points", "when do my points expire"),
@@ -696,8 +719,10 @@ FLOW:
   after_log:
     REASONING: false
     ON_RESULT:
-      - IF: pb_after == "offer"
-        THEN: ask_wrap_up_q
+      - IF: pb_after == "switch"
+        THEN: return_topic
+      - IF: pb_after == "router" AND pnp_switch_enabled == true AND (session.channel == "web_debug" OR session.channel == "chat")
+        THEN: return_topic
       - IF: pb_after == "router"
         THEN: reset_new_question
       - IF: pb_after == "end"
@@ -709,6 +734,12 @@ FLOW:
     REASONING: false
     CLEAR: [usecase, pb_variant]
     THEN: router
+
+  return_topic:
+    REASONING: false
+    SET:
+      pnp_switch_pending = true
+    THEN: COMPLETE
 
   after_sms:
     REASONING: false
@@ -764,6 +795,7 @@ FLOW:
       pb_num_tries = 0
       pb_sorry = false
       pb_wrap_non_ais = false
+      pb_wrap_reg_info = false
       pb_sms_kind = "none"
       pb_outcome = "AIS points balance enquiry"
       # A 10-digit number in the first message is kept, so the customer is not asked for it again (item 35).
@@ -830,12 +862,12 @@ FLOW:
       conv_lang = IF(lang_th == true, "th", "en")
     THEN: pb_entry
 
-  # Use case 3 shows the registration information from the knowledge base, then runs use case 2.
+  # Registration information does not start registration.
   pb_entry:
     REASONING: false
     CLEAR: [pb_kb_answer]
     ON_RESULT:
-      - IF: pb_variant == "registration_info"
+      - IF: pb_variant == "registration_info" OR (pb_variant == "registration_check" AND TO_STRING(COALESCE(input, "")) matches "(?i)(ขอ(?:ทราบ)?ข้อมูล(?:อย่างเดียว|เท่านั้น)|ยังไม่(?:ต้องการ)?สมัคร|information only|not ready to register|do not register)")
         THEN: reg_info_kb
       - ELSE:
         THEN: own_prep
@@ -845,9 +877,12 @@ FLOW:
   # 0.7.0: the registration information comes from the knowledge base.
   reg_info_kb:
     REASONING: true
+    SET:
+      pb_variant = "registration_info"
+      _meta.pnp_usecase = "registration_info"
     GOAL: |
-      Call search_kb_ais_pnp_ikm_information_25fff750 once with the query "AIS Points registration information สมัครสมาชิก AIS Points".
-      From the "AIS Points registration information" part of the results only, write one or two short sentences on how to register for AIS Points,
+      Call search_kb_ais_pnp_ikm_information_25fff750 once for AIS Points registration information, including any membership conditions or terms in the latest question.
+      From the "AIS Points registration information" part of the results only, write one or two short sentences answering the customer's question,
       and set pb_kb_answer to them. lang_th is {{lang_th}}: if true write only the Thai text (end with ค่ะ); if false write only the English text, with no Thai characters.
       Keep USSD codes exactly as written. Do not add links. Do not invent anything; if the results have no registration information, set pb_kb_answer to "none".
       Do not write any message to the customer and do not call any other tool.
@@ -864,11 +899,10 @@ FLOW:
       pb_kb_answer = IF(pb_kb_answer == "none", "", pb_kb_answer)
       pb_kb_answer = IF(lang_th == false AND pb_kb_answer matches "[ก-๙]", "", pb_kb_answer)
       pb_kb_answer = IF(lang_th == true AND NOT (pb_kb_answer matches "[ก-๙]"), "", pb_kb_answer)
-      pb_kb_answer = IF(pb_kb_answer == "", IF(lang_th == true, "คุณลูกค้าสามารถสมัครสมาชิก AIS Points ได้ที่แอป myAIS ค่ะ", "You can register for AIS Points in the myAIS app."), pb_kb_answer)
-      pb_variant = "registration_check"
-      pb_uc3 = true
-    RESPOND: "{{pb_kb_answer}}"
-    THEN: own_prep
+      pb_outcome = IF(pb_kb_answer == "", "Requested AIS Points registration information unavailable", "AIS Points registration information given")
+      pb_kb_answer = IF(pb_kb_answer == "", IF(lang_th == true, "ขออภัยค่ะ ไม่พบข้อมูลการสมัครที่สอบถาม คุณลูกค้าสามารถดูข้อมูลการสมัคร AIS Points ได้ที่แอป myAIS ค่ะ", "Sorry, I couldn't find the requested registration details. You can check AIS Points registration in the myAIS app."), pb_kb_answer)
+      pb_wrap_reg_info = true
+    THEN: ask_wrap_up
 
   # 0.4.0: the own number is only a number this session verified by OTP in the last 10 minutes.
   # Voice ANI and chat verified_msisdn are no longer trusted; every other number goes through the OTP.
@@ -1027,7 +1061,7 @@ FLOW:
       - IF: always
         SET:
           pb_raw = input
-        THEN: scan_found
+        THEN: number_choice_gate
 
   ask_number_choice:
     REASONING: false
@@ -1043,7 +1077,56 @@ FLOW:
       - IF: always
         SET:
           pb_raw = input
+        THEN: number_choice_gate
+
+  number_choice_gate:
+    REASONING: false
+    CLEAR: [pb_switch_reply]
+    ON_RESULT:
+      - IF: pb_variant == "registration_check" AND TRIM(TO_STRING(COALESCE(pb_raw, ""))) matches "(?i)^(?:(?:ไม่(?:ต้องการ|ขอ|พร้อม|สนใจ)?(?:สมัคร|ลงทะเบียน)|ยังไม่(?:สมัคร|ลงทะเบียน)|ไม่(?:สะดวก)?(?:แจ้ง|ให้)(?:หมายเลขโทรศัพท์|เบอร์โทรศัพท์|เบอร์)|ขอ(?:จบ|ยกเลิก)การ(?:สมัคร|ลงทะเบียน)|ไม่ต้องดำเนินการ(?:อะไร)?|(?:i )?(?:do not|don.t|don’t) want to (?:sign up|register|share my number)|(?:please )?cancel (?:the |my )?registration|no thanks|not now)(?:และ|ค่ะ|ครับ|คะ|นะ|[ ,.!?])*)+$"
+        THEN: uc3_declined
+      - IF: pnp_switch_enabled == true AND (session.channel == "web_debug" OR session.channel == "chat") AND NOT (TO_STRING(COALESCE(pb_raw, "")) matches "[0-9๐-๙]")
+        THEN: classify_topic_switch
+      - ELSE:
         THEN: scan_found
+
+  classify_topic_switch:
+    REASONING: true
+    GOAL: |
+      Read only the latest reply to the Points Account question.
+      Set pb_switch_reply to "switch" if it explicitly asks for a different task such as rewards or privilege information, or asks to investigate a problem.
+      If it explicitly asks to end the conversation, set "end". A bare yes, no, or choice of number is not a request to end.
+      Otherwise set "stay". Answers to the current question and requests to continue the existing transaction are "stay".
+      Do not reply or call a service.
+    AVAILABLE_TOOLS: []
+    EXIT_WHEN: pb_switch_reply == "switch" OR pb_switch_reply == "stay" OR pb_switch_reply == "end"
+    MAX_TURNS: 2
+    THEN: route_topic_switch
+
+  route_topic_switch:
+    REASONING: false
+    ON_RESULT:
+      - IF: pb_switch_reply == "switch"
+        THEN: log_topic_switch
+      - IF: pb_switch_reply == "end"
+        CLEAR: [pb_closing]
+        SET:
+          pb_outcome = "Customer ended before number selection"
+          pb_sms_kind = "none"
+          pb_after = "end"
+          pb_log_reason = "Customer requested to end"
+        THEN: wrap_end_say
+      - ELSE:
+        THEN: scan_found
+
+  log_topic_switch:
+    REASONING: false
+    SET:
+      pb_outcome = "Customer changed topic before number selection"
+      pb_sms_kind = "none"
+      pb_after = "switch"
+      pb_log_reason = "Customer asked another question"
+    THEN: log_prep
 
   # Use case 3, has an AIS number: ask for the number, then the points API (no OTP); the result follows use case 2.
   ask_uc3_number:
@@ -1569,12 +1652,13 @@ FLOW:
     CLEAR: [pb_answer]
     SET:
       pb_ask = "wrap_up"
-    RESPOND: "{{#if lang_th}}{{#if pb_wrap_non_ais}}เบอร์ {{pb_number_masked}} ไม่ใช่เบอร์ AIS ค่ะ ขอเชิญคุณลูกค้าร่วมเป็นลูกค้า AIS เพื่อสะสมคะแนนและรับสิทธิพิเศษจาก AIS Points ค่ะ {{/if}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}มีอะไรให้ช่วยเพิ่มเติมไหมคะ{{/if}}{{#if lang_en}}{{#if pb_wrap_non_ais}}Number {{pb_number_masked}} is not an AIS number. We'd like to invite you to join AIS to collect AIS Points and enjoy privileges. {{/if}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}Is there anything else I can help you with?{{/if}}"
+    RESPOND: "{{#if pb_wrap_reg_info}}{{pb_kb_answer}} {{/if}}{{#if lang_th}}{{#if pb_wrap_non_ais}}เบอร์ {{pb_number_masked}} ไม่ใช่เบอร์ AIS ค่ะ ขอเชิญคุณลูกค้าร่วมเป็นลูกค้า AIS เพื่อสะสมคะแนนและรับสิทธิพิเศษจาก AIS Points ค่ะ {{/if}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}มีอะไรให้ช่วยเพิ่มเติมไหมคะ{{/if}}{{#if lang_en}}{{#if pb_wrap_non_ais}}Number {{pb_number_masked}} is not an AIS number. We'd like to invite you to join AIS to collect AIS Points and enjoy privileges. {{/if}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}Is there anything else I can help you with?{{/if}}"
     ON_INPUT:
       - IF: always
         SET:
           pb_raw = input
           pb_wrap_non_ais = false
+          pb_wrap_reg_info = false
         THEN: pre_label
 
   # Every wrap-up answer writes the activity log; pb_after decides what happens after it.
@@ -1609,10 +1693,17 @@ FLOW:
 
   wrap_more:
     REASONING: false
-    SET:
-      pb_after = "offer"
-      pb_log_reason = "Customer wants more help"
-    THEN: wrap_sms
+    THEN: ask_new_topic
+
+  ask_new_topic:
+    REASONING: false
+    CLEAR: [pb_answer]
+    RESPOND: "{{#if lang_th}}ได้เลยค่ะ ต้องการให้ช่วยเรื่องอะไรคะ{{/if}}{{#if lang_en}}Sure, what can I help you with?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          pb_raw = input
+        THEN: pre_label
 
   wrap_new:
     REASONING: false
