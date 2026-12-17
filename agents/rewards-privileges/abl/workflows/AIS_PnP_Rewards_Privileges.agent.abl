@@ -56,20 +56,37 @@ MEMORY:
     - rw_sms_link
     - rw_sms_topic
     - rw_lucky_status
+  router:
+    - name: pnp_switch_enabled
+      type: boolean
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: pnp_switch_pending
+      type: boolean
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: rw_clarifying
+      type: boolean
+      READONLY: true
+      MODEL_VISIBLE: false
 
 # A redeem needs OTP verification and the customer's confirmation (points agent). Requests outside SOP section 8
 # go back to the specialist that owns them ("back to the router", SOP 9.4 step 5).
 HANDOFF:
   - TO: AIS_PnP_Points_Account
-    WHEN: (redeem_shortcode IS SET AND redeem_shortcode != "") OR rw_status == "points"
+    WHEN: (redeem_shortcode IS SET AND redeem_shortcode != "") OR (rw_status == "points" AND rw_clarifying != true)
     CONTEXT:
+      set:
+        pnp_switch_enabled: false
       pass: [conv_lang, redeem_shortcode, redeem_name, redeem_points]
       summary: "Either the customer wants to redeem an AIS Points campaign (redeem_shortcode is set: verify the number by OTP, ask for confirmation, then redeem), or the customer asked about points balance, registration or something outside rewards and privileges."
       history: full
     EXPECT_RETURN: false
   - TO: AIS_PnP_Problems
-    WHEN: rw_status == "problems"
+    WHEN: rw_status == "problems" AND rw_clarifying != true
     CONTEXT:
+      set:
+        pnp_switch_enabled: false
       history: full
     EXPECT_RETURN: false
 
@@ -81,8 +98,14 @@ FLOW:
 
   steps:
     - rw_start
+    - rw_classify_topic
+    - rw_new_question
     - rw_answer
     - rw_after_answer
+    - ask_reward_clarification
+    - resume_reward_answer
+    - log_clarification_switch
+    - return_topic
     - to_redeem
     - to_points
     - to_problems
@@ -113,23 +136,42 @@ FLOW:
     SET:
       _meta.pnp_route = "rewards"
       rw_log_attempted = false
+      rw_clarifying = false
+    THEN: rw_classify_topic
+
+  rw_classify_topic:
+    REASONING: true
+    GOAL: |
+      Classify the customer's latest request into exactly one rewards topic and set rw_sms_topic using __set_context__.
+      Use "food_delivery" for Food Delivery, Grab or LINE MAN food delivery; "line_sticker" for LINE stickers;
+      "electric_appliances" for electrical appliances; "lucky_draw" for Lucky Draw or prize draws; otherwise use "other".
+      Consider the customer's latest request in its conversation context. Do not invent a topic when it is unclear: use "other".
+      Do not write any message to the customer and do not call any other tool.
+    AVAILABLE_TOOLS: []
+    EXIT_WHEN: rw_sms_topic IS SET
+    MAX_TURNS: 2
     THEN: rw_answer
 
-  # Final answers are sent by ask_wrap_up_q; clarification messages stay in this reasoning step.
+  rw_new_question:
+    REASONING: false
+    CLEAR: [rw_sms_topic, rw_sms_link, rw_lucky_status]
+    THEN: rw_classify_topic
+
+  # Final answers and clarifications use separate prompts so their replies can be routed independently.
   rw_answer:
     REASONING: true
     GOAL: |
       Answer the customer's latest message by following every rule below (LANGUAGE RULE and rules 1 to 9).
       Decide whether this turn is a final answer, a clarification, or a handoff before responding.
-      For a final answer, call __set_context__ with the complete rw_reply_text, rw_status = "answered", conv_lang and rw_outcome;
-      do not send the answer as model text. The flow sends it with the wrap-up question.
-      For a final answer about Food Delivery, LINE Sticker, electric appliances or Lucky Draw, also set rw_sms_topic respectively to
-      "food_delivery", "line_sticker", "electric_appliances" or "lucky_draw", and rw_sms_link to that topic's exact myAIS Deeplink (STG)
-      from this turn's knowledge-base results that is included in rw_reply_text. Never invent, modify or reuse a link.
+      For a final answer, call __set_context__ exactly once with all of rw_reply_text, rw_sms_topic, rw_lucky_status,
+      conv_lang, rw_outcome and rw_status = "answered" together in the same call. Never set rw_status before the other fields.
+      Do not send the answer as model text. The flow sends it with the wrap-up question.
+      The previously classified rw_sms_topic is {{rw_sms_topic}}. Use it for a final answer. If a clarification identifies or changes the actual topic,
+      set it to "food_delivery", "line_sticker", "electric_appliances", "lucky_draw" or "other" accordingly.
       For Lucky Draw, also set rw_lucky_status to the exact status of this turn's campaign-list API result; if the API call failed or returned
       no status, set it to an empty string. Only status "20000" permits a Lucky Draw SMS; a knowledge-base fallback does not.
-      For other topics or when the matching deeplink is unavailable, set rw_sms_topic and rw_sms_link to empty strings.
-      For a clarification, send the clarification as model text and do not set rw_status or rw_reply_text.
+      For a topic other than Lucky Draw, set rw_lucky_status to an empty string.
+      For a clarification, set rw_status = "clarify", rw_reply_text to the question, and conv_lang. Do not send model text.
       For a handoff, set the handoff variables and do not send model text.
 
       Before answering, if the latest message asks about AIS Points membership registration, membership eligibility,
@@ -174,11 +216,11 @@ FLOW:
       5. Do not end the reply with "anything else?": the flow asks it. When the reply is a final answer (one item or campaign shown, a campaign's
          details, the no-match or not-available message, or service unavailable), do NOT write it as a message: call __set_context__ once with
          rw_reply_text = the full reply text (exactly what the customer should read, following every rule above, with each link on its own line),
-         rw_status = "answered", conv_lang, and rw_outcome = a short English summary for the activity log (for example "Rewards info: LINE Sticker",
+         rw_sms_topic and rw_lucky_status as specified above, rw_status = "answered", conv_lang, and rw_outcome = a short English summary for the activity log (for example "Rewards info: LINE Sticker",
          "Rewards info: AIS Package list", "Rewards info: not found"). The flow sends rw_reply_text to the customer.
          A no-match answer with alternative items is still a final answer if it does not ask the customer to choose.
-         When the reply asks the customer to choose or clarify, including transfer direction or partner, write it as a normal message;
-         do not set rw_status or rw_reply_text, and do not ask "anything else?". Wait for the customer's answer first.
+         When the reply asks the customer to choose or clarify, including transfer direction or partner, set rw_status = "clarify",
+         rw_reply_text = the clarification, and conv_lang. Do not ask "anything else?".
       6. Out of scope (SOP section 2). If the latest message is about the customer's own points balance, AIS Points registration or a
          greeting only, write no reply and call __set_context__ with rw_status = "points" and conv_lang. If it reports a problem or complaint
          (points deducted but nothing received, redeem code not received, parcel not delivered, damaged, cannot check points) or asks for a
@@ -197,7 +239,7 @@ FLOW:
          activateDate / deactivateDate and conditionTH / conditionEN (HTML). Use only the fields in the reply language.
          - Status 20000: list the first 5 campaigns in API order, one per line: "1. <brand> - <campaign name> - <points> คะแนน" (Thai) or
            "1. <brand> - <campaign name> - <points> points" (English); the name is headLineTH or headLineEN; never show the ussdNo. Say how many
-           more there are if resultAvailable is larger and ask which one the customer wants details of (a clarifying reply: no rw_status).
+           more there are if resultAvailable is larger and ask which one the customer wants details of (rw_status = "clarify").
            For Food, keep only campaigns whose brand, name or description mentions food delivery, Grab or LINE MAN; if the customer names a provider,
            keep only that provider. If no Food campaign matches, search the knowledge base for "Food Delivery Grab LINE MAN" and answer from those results.
            If the customer named a campaign or brand, show only that one. For details of one campaign give its points, period (deactivateDate as
@@ -221,10 +263,14 @@ FLOW:
   rw_after_answer:
     REASONING: false
     ON_RESULT:
+      - IF: rw_status == "clarify"
+        THEN: ask_reward_clarification
       - IF: redeem_shortcode IS SET AND redeem_shortcode != ""
         SET:
           _meta.pnp_usecase = "campaign_redeem"
         THEN: to_redeem
+      - IF: rw_clarifying == true AND (rw_status == "points" OR rw_status == "problems")
+        THEN: log_clarification_switch
       - IF: rw_status == "points"
         THEN: to_points
       - IF: rw_status == "problems"
@@ -234,6 +280,28 @@ FLOW:
           _meta.pnp_usecase = "rewards_info"
           rw_outcome = COALESCE(rw_outcome, "Rewards and privileges information given")
         THEN: ask_wrap_up_q
+
+  ask_reward_clarification:
+    REASONING: false
+    RESPOND: "{{rw_reply_text}}"
+    ON_INPUT:
+      - IF: always
+        THEN: resume_reward_answer
+
+  resume_reward_answer:
+    REASONING: false
+    CLEAR: [rw_status, rw_reply_text]
+    SET:
+      rw_clarifying = IF(pnp_switch_enabled == true AND (session.channel == "web_debug" OR session.channel == "chat"), true, false)
+    THEN: rw_answer
+
+  log_clarification_switch:
+    REASONING: false
+    SET:
+      rw_outcome = "Customer changed topic before rewards clarification"
+      rw_after = "router"
+      rw_log_reason = "Customer asked another question"
+    THEN: log_prep
 
   to_redeem:
     REASONING: true
@@ -272,7 +340,6 @@ FLOW:
     SET:
       rw_en = IF(conv_lang == "en", true, false)
       rw_th = IF(conv_lang == "en", false, true)
-      rw_sms_link = IF(TO_STRING(COALESCE(rw_sms_link, "")) != "" AND TO_STRING(COALESCE(rw_reply_text, "")) contains TO_STRING(rw_sms_link), TO_STRING(rw_sms_link), "")
     RESPOND: |
       {{rw_reply_text}}
 
@@ -334,10 +401,7 @@ FLOW:
 
   wrap_more:
     REASONING: false
-    SET:
-      rw_after = "offer"
-      rw_log_reason = "Customer wants more help"
-    THEN: sms_prepare
+    THEN: offer_help
 
   wrap_new:
     REASONING: false
@@ -351,7 +415,7 @@ FLOW:
     SET:
       rw_sms_phone = REGEX_REPLACE(TRIM(TO_STRING(COALESCE(verified_msisdn, ""))), "^0", "66")
     ON_RESULT:
-      - IF: config.AIS_PNP_SMS_ENABLED == "true" AND rw_sms_phone matches "^66[0-9]{9}$" AND rw_sms_link matches "^https://mws-stg[.]adldigitalservice[.]com/openWebToApp[?]URI=myais" AND (rw_sms_topic == "food_delivery" OR rw_sms_topic == "line_sticker" OR rw_sms_topic == "electric_appliances" OR (rw_sms_topic == "lucky_draw" AND rw_lucky_status == "20000"))
+      - IF: config.AIS_PNP_SMS_ENABLED == "true" AND rw_sms_phone matches "^66[0-9]{9}$" AND (rw_sms_topic == "food_delivery" OR rw_sms_topic == "line_sticker" OR rw_sms_topic == "electric_appliances" OR (rw_sms_topic == "lucky_draw" AND rw_lucky_status == "20000"))
         THEN: sms_reward_link
       - ELSE:
         THEN: after_sms
@@ -359,7 +423,7 @@ FLOW:
   sms_reward_link:
     REASONING: false
     SET:
-      rw_sms_content = IF(rw_sms_topic == "line_sticker", "ใช้ AIS Points แลก LINE Sticker ผ่านแอป myAIS คลิก SMS_LINK", IF(rw_sms_topic == "electric_appliances", "ใช้ AIS Points แลกเครื่องใช้ไฟฟ้าที่ร่วมรายการผ่านแอป myAIS คลิก SMS_LINK", IF(rw_sms_topic == "lucky_draw", "ดูข้อมูลและเงื่อนไขการใช้ AIS Points ร่วมกิจกรรมชิงโชค คลิก SMS_LINK", "ดูข้อมูลและเงื่อนไขการใช้ AIS Points แลกส่วนลด Food Delivery คลิก SMS_LINK")))
+      rw_sms_content = IF(rw_sms_topic == "line_sticker", "ใช้ AIS Points แลก LINE Sticker ผ่านแอป myAIS คลิก @Deeplink_myAIS_LINEStickerPage", IF(rw_sms_topic == "electric_appliances", "ใช้ AIS Points แลกเครื่องใช้ไฟฟ้าที่ร่วมรายการผ่านแอป myAIS คลิก @Deeplink_myAIS_ElectricPage", IF(rw_sms_topic == "lucky_draw", "ดูรายละเอียดโครงการเพิ่มเติม @Deeplink_myAIS_LuckyDrawPage", "ดูข้อมูลและเงื่อนไขการใช้ AIS Points แลกส่วนลด (ชื่อ  Food Delivery ) คลิก @Deeplink_myAIS_FoodDeliveryPage")))
     CALL: srps_px__createsmsindividual
       WITH:
         characteristic: [{"value":"IVR_Normal","name":"ServiceNumber","valueType":"string"}]
@@ -370,7 +434,7 @@ FLOW:
         priority: "high"
         TORO_receiverType: "asset"
         TORO_pushNotification: true
-        content: REPLACE(rw_sms_content, "SMS_LINK", rw_sms_link)
+        content: rw_sms_content
         sender: {"name":"AIS"}
         TORO_notificationCategory: "others"
         state: "inProgress"
@@ -464,25 +528,31 @@ FLOW:
     REASONING: false
     CLEAR: [rw_status, rw_reply_kind, rw_sms_link, rw_sms_topic, rw_lucky_status, redeem_shortcode]
     ON_RESULT:
-      - IF: rw_after == "offer"
-        THEN: offer_help
+      - IF: rw_after == "router" AND pnp_switch_enabled == true AND (session.channel == "web_debug" OR session.channel == "chat")
+        THEN: return_topic
       - IF: rw_after == "router"
         SET:
           rw_log_attempted = false
           rw_outcome = null
-        THEN: rw_answer
+        THEN: rw_new_question
       - ELSE:
         THEN: close_thanks
 
   offer_help:
     REASONING: false
-    SET:
-      rw_log_attempted = false
-      rw_outcome = null
+    CLEAR: [rw_reply_kind]
     RESPOND: "{{#if rw_th}}ได้เลยค่ะ ต้องการให้ช่วยเรื่องอะไรคะ{{/if}}{{#if rw_en}}Sure, what can I help you with?{{/if}}"
     ON_INPUT:
       - IF: always
-        THEN: rw_answer
+        SET:
+          rw_raw = input
+        THEN: pre_label
+
+  return_topic:
+    REASONING: false
+    SET:
+      pnp_switch_pending = true
+    THEN: COMPLETE
 
   close_thanks:
     REASONING: false

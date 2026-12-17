@@ -25,7 +25,7 @@ Covered workflows:
 - **Routing (Front Door):** classifies every request and hands it to one specialist.
 - **Checking AIS Points balance:** gives the balance and expiry for the customer's number.
 - **Registering for AIS Points:** enrols an AIS number in AIS Points.
-- **AIS Points registration information:** explains registration conditions and terms, then offers a balance check or registration.
+- **AIS Points registration information:** explains registration conditions and terms, then asks whether more help is needed. A request for information is not a request to register.
 - **Mobile number verification (OTP):** verifies ownership of the number used for a protected flow.
 - **AIS Points problems:** nine problem types after redeeming, with transfer to a human agent or a trouble ticket.
 - **Rewards and privileges information:** campaigns, privileges and points transfer, from knowledge bases and the campaign-list API.
@@ -105,6 +105,8 @@ Classify each customer message into exactly one intent and hand it to the right 
 - If a customer changes topics during an unfinished registration or redemption, cancel the pending transaction; a later attempt must start again. Preserve the existing test-only verified-number and OTP-bypass settings.
 - When a customer changes intent or asks a question outside the active topic, return control and the customer's new question to Front Door for classification, then respond or route according to scope. Do not replay an old question, an earlier transaction confirmation, or sensitive verification input. For an out-of-scope request, follow the transfer requirement above rather than inventing an answer.
 - This requirement applies in both directions among Points Account, Rewards/Information, and Problems: Points → Rewards, Rewards → Points, Points → Problems, Problems → Points, Rewards → Problems, and Problems → Rewards. It also applies when the active agent was reached through another specialist; direct specialist-to-specialist handoff alone does not satisfy the Front Door reclassification requirement.
+- Acceptance requires repeated switching in the same session, not just one successful handoff in separate sessions. Use Points → Rewards/Information → Problems → Points → Problems → Rewards/Information → Points as a minimum chain covering all six directions. At each switch, confirm in the trace that Front Door classifies the latest request and hands it to the correct owner, with no replay of the previous task, routing loop, or carried-over retry. Also check that an in-topic reply stays with its current owner and a plain request to stop closes rather than reroutes.
+- Exercise the chain without submitting a phone number or OTP: switch at the Points and Problems collection prompts and after a Rewards/Information answer. Test switching during an Information clarification and after a nested specialist handoff separately. The OTP exception still applies: an active verification must not forward OTP input for topic classification.
 - A Front Door-only `primary_queue` trial on 14 Dec 2026 did not satisfy the required sequencing or the mid-flow topic switch in Text chat; the previous Front Door working draft was restored. The OTP interruption and voice paths were not tested.
 - The initial trial was restricted to Front Door; the user has since allowed changes to other agents. The project Reasoning Pipeline is currently disabled; documentation says the supervisor's `parentReturn` setting requires it. Whether enabling it can safely interrupt the current FLOW agents and cancel an unfinished request is unverified.
 - A second Front Door-only trial temporarily enabled the project Reasoning Pipeline and compiled successfully. In one new test session, both a two-question message and an unclear message returned a generic error; the CLI trace request returned 404 and the session was not resumable in Studio. The cause was not established. The Front Door working draft and project Pipeline setting were restored and verified; no other agents were updated and no transactions were performed.
@@ -261,7 +263,7 @@ Enrol an AIS number that is not yet an AIS Points member.
 ## 5. AIS Points Registration Information (use case 3)
 
 ### 5.1 Purpose
-Explain AIS Points registration, business conditions and terms, then check points or register.
+Explain AIS Points registration, business conditions and terms without starting a transaction.
 
 ### 5.2 Trigger Conditions
 - "How do I join AIS Points?", "AIS Points conditions", "เงื่อนไขการสมัคร AIS Points".
@@ -271,33 +273,21 @@ Explain AIS Points registration, business conditions and terms, then check point
 | Field | Required | Notes |
 | --- | --- | --- |
 | Question topic | Yes | Searched in the knowledge base |
-| Has an AIS number | Yes | Asked after the KB answer |
-| Mobile number | Conditional | See flow |
 
 ### 5.4 Process Flow
 
-**Step 1: Answer from the knowledge base**, then set the use case 3 flag.
+**Step 1: Answer from the knowledge base.** Do not ask for a mobile number or start OTP for an information-only request.
 
-**Step 2: Ask "Do you already have a mobile number registered with AIS?"**
-
-**Step 3a: Yes**
-- Ask "Please enter your 10-digit mobile number." Verify ownership as specified in Section 6 before calling the points API.
-- Results follow use case 2 (Section 4, Step 1).
-
-**Step 3b: No**
-- Ask "Are you interested in registering for AIS Points membership?"
-- Yes → ask for the number with the OTP notice → OTP (Section 6) → points API → use case 2 results. OTP failure follows Section 3, Step 6.
-- No → outcome "Customer not interested in AIS Points registration" → wrap-up.
+**Step 2: Ask whether the customer needs more help.** Follow the common wrap-up in Section 9. An explicit new request to register or check a balance can start its own flow under Section 4 or 3, respectively.
 
 ### 5.5 Business Rules
 - The KB answer is given in the customer's language.
-- Invalid number: ask the same use case 3 number question again.
 
 ### 5.6 Exception Handling
 
 | Scenario | Resolution |
 | --- | --- |
-| KB has no answer | Say the information is not available and offer the myAIS link |
+| KB has no answer | Say the requested information is not available and direct the customer to myAIS |
 | Membership conditions sent to Rewards by the Front Door | Known routing gap. Accept the Rewards answer |
 
 ---
@@ -483,6 +473,7 @@ End every use case the same way in all agents.
 ### 9.7 Approved Common Wrap-up Change
 - The requirements below supersede the sequence in Section 9.4 as the approved target; existing drafts may still follow the earlier sequence.
 - Apply the common question and follow-up flow to the main project agents except the OTP agent. OTP returns to its caller without an additional wrap-up question. The standalone developer-only Profile Check Test is excluded.
+- When the current request is resolved, ask “มีอะไรให้ช่วยเพิ่มเติมไหมคะ” (“Is there anything else I can help you with?”) and wait for the customer's reply. Resolving the current request is not the same as ending the conversation. If the customer has already explicitly asked to end the conversation, do not ask again.
 - When the customer is finished: thank the customer, show feedback when enabled, attempt the activity log, then finish.
 - When the customer wants help with another topic: record the previous outcome and return the new question to Front Door for classification. If the topic is not yet provided, ask what help is needed first.
 - Preserve the immediate SMS-3 exception after the OTP retry limit and the campaign-redemption exception in Section 3.
@@ -495,6 +486,7 @@ End every use case the same way in all agents.
 - A later approved text trial rebased the temporary Front Door and Rewards prototypes on the current platform drafts, preserving the newer verified-number and Food Delivery SMS logic. After a Rewards answer, a new problem question caused a successful activity-log call and a return to Front Door with `handoff_return_resume_intent`. Front Door attempted Problems but its handoff was blocked because `intent.category` still held the earlier Rewards intent. Front Door then handed back to Rewards, which handed directly to Problems. The requested Front Door routing therefore did not pass. No number, OTP, SMS or transaction was submitted. Both drafts were restored after a drift check and matched their current baselines on readback.
 - In the next approved text trial, the Rewards baseline had gained SMS handling for additional reward topics, so the trial was merged onto that newer draft. A temporary Front Door variant used semantic route guidance with channel availability guards rather than requiring the previous intent category. Both trial drafts compiled with warnings, but the first general rewards question did not produce an answer: Front Door sent it to Rewards, Rewards set its status to Points, and subsequent handoffs between Rewards and Points ended in a generic error. The intended Rewards-to-Front-Door-to-Problems switch was not reached, so semantic routing remains unverified. No number, OTP, SMS or transaction was submitted. After a drift check, both drafts were restored and their readbacks matched the baselines immediately preceding this trial.
 - In a further approved text trial using the same temporary drafts, a LINE Sticker information question reached Rewards and displayed an answer and the wrap-up question. A subsequent undelivered-reward question led to an activity-log call reported as OK, a return to Front Door with `handoff_return_resume_intent`, and a successful direct Front Door handoff to Problems, which asked for a number. No number, OTP, SMS or transaction was submitted. Both drafts were restored after a drift check and matched their baselines on readback. This is one successful switch case, not validation of the other directions, general rewards questions, ordinary completion, voice, or package validation.
+- In one approved Studio Text trial of the reverse switch, Problems was waiting for a number for a parcel question when the customer asked about LINE Sticker instead. The trace showed an activity-log call reported as OK, `handoff_return_resume_intent` at Front Door, and a direct handoff from Front Door to Rewards/Information. The chat answered the sticker question without asking for the number again. No number or OTP was entered. Both temporary drafts were restored after a drift check and matched their baselines on readback. This single case does not verify ordinary Problems completion, non-switch or numeric replies, nested or repeated switches, Voice, or package validation.
 
 ---
 

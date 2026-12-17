@@ -27,6 +27,8 @@ Source review of the refreshed draft found that UC101 asks for the current or an
 - For another number, hand off to `AIS_Pnp_OTP_Agent` before accessing its points. Keep `verified_msisdn` and `channel_caller_ani` read-only and mask phone numbers in replies.
 - Handle registration and the distinct registration-information flow according to sections 4 and 5, including consent before the profile call and the section 5 exception to the usual current/other-number flow.
 - Use fixed Thai/English yes/no rules before model fallback, then follow the common wrap-up, SMS, and activity-log procedure in section 9. Idle timeout: 300 seconds.
+- The local Text routing draft checks for a topic switch at the AIS-number availability and number-choice prompts, and returns new wrap-up questions to Front Door. It does not change the OTP flow or inspect OTP input for topic switches. See the [routing acceptance cases](../front-door/routing.md).
+- The Artemis working draft was updated with the registration-information and standalone-refusal fixes. In one approved Studio Text session, an information-only question produced the knowledge-base answer and common wrap-up with no number prompt. An explicit signup request still asked which number to use; a standalone refusal moved to wrap-up without retrying. The broader topic-switching changes remain local. See [the Studio result](../front-door/routing.md#points-account-signup-fix-studio-result).
 
 ## Dependencies and open items
 

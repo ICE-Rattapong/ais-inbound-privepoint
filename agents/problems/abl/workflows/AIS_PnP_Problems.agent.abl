@@ -57,12 +57,24 @@ MEMORY:
     - pr_answer
     - pr_details
     - pr_kb_answer
+    - pr_number_reply_kind
+  router:
+    - name: pnp_switch_enabled
+      type: boolean
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: pnp_switch_pending
+      type: boolean
+      READONLY: true
+      MODEL_VISIBLE: false
 
 HANDOFF:
   # A balance request inside a problem, and flow 202 "No" (UC 103, a balance check), go to Points_Account (SOP 7.6).
   - TO: AIS_PnP_Points_Account
     WHEN: pr_topic == "balance"
     CONTEXT:
+      set:
+        pnp_switch_enabled: false
       pass: [conv_lang, pb_mobile]
       summary: "The customer wants to check their AIS Points balance."
       history: full
@@ -80,6 +92,10 @@ FLOW:
     - close_thanks
     - number_start
     - ask_number
+    - number_reply_gate
+    - classify_number_reply
+    - route_number_reply
+    - log_number_switch
     - number_check
     - check_profile
     - get_profile
@@ -126,6 +142,8 @@ FLOW:
     - feedback_survey
     - wrap_more
     - wrap_new
+    - offer_topic
+    - return_topic
     - log_prep
     - log_activity
     - log_failed
@@ -262,10 +280,52 @@ FLOW:
     REASONING: false
     RESPOND: "{{#if lang_th}}{{#if pr_sorry}}ขออภัยค่ะ หมายเลขไม่ถูกต้อง {{/if}}รบกวนแจ้งหมายเลขโทรศัพท์ AIS 10 หลักที่พบปัญหาค่ะ{{/if}}{{#if lang_en}}{{#if pr_sorry}}Sorry, that number is not valid. {{/if}}Please type the 10-digit AIS mobile number that has the problem.{{/if}}"
     ON_INPUT:
+      - IF: TRIM(TO_STRING(COALESCE(input, ""))) matches "(?i)^(?:(?:ไม่สะดวก(?:แจ้ง|ให้)(?:หมายเลขโทรศัพท์|เบอร์โทรศัพท์|เบอร์)|ไม่ต้อง(?:ตรวจสอบ|เช็ก|เช็ค)(?:แล้ว)?|ขอยกเลิก|ขอจบ(?:การสนทนา)?|แค่นี้|พอแล้ว|i (?:prefer not to|don.t want to) (?:share|give) (?:my|the) (?:phone |mobile )?number|no need to check|please cancel|never mind|goodbye|that.s all)(?:ค่ะ|ครับ|คะ|นะ)?[ ,.?!]*)+(?:(?:ขอบคุณ(?:ค่ะ|ครับ)?|thanks|thank you)[ ,.?!]*)?$"
+        SET:
+          pr_outcome = "Customer declined to continue before number verification"
+        THEN: wrap_end
       - IF: always
         SET:
           pr_num_text = REPLACE(REPLACE(REPLACE(REPLACE(TO_STRING(COALESCE(input, "")), " ", ""), "-", ""), ".", ""), "+66", "0")
+        THEN: number_reply_gate
+
+  number_reply_gate:
+    REASONING: false
+    ON_RESULT:
+      - IF: pnp_switch_enabled == true AND (session.channel == "web_debug" OR session.channel == "chat") AND NOT (pr_num_text matches "[0-9๐-๙]")
+        CLEAR: [pr_number_reply_kind]
+        THEN: classify_number_reply
+      - ELSE:
         THEN: number_check
+
+  classify_number_reply:
+    REASONING: true
+    GOAL: |
+      Read the latest reply to the request for the mobile number for the current problem.
+      Set pr_number_reply_kind to "switch" only for an explicit new request about offers, rewards, privileges, redemption, points balance, expiring points, membership, or registration, rather than a reply about the current problem.
+      A mention of the old problem only to say it should be set aside does not count as a request to investigate it.
+      A request for a human or questions about investigating the current problem are not switches for this flow.
+      Set pr_number_reply_kind to "stay" otherwise. Do not speak or call a service.
+    AVAILABLE_TOOLS: []
+    EXIT_WHEN: pr_number_reply_kind == "switch" OR pr_number_reply_kind == "stay"
+    MAX_TURNS: 2
+    THEN: route_number_reply
+
+  route_number_reply:
+    REASONING: false
+    ON_RESULT:
+      - IF: pr_number_reply_kind == "switch"
+        THEN: log_number_switch
+      - ELSE:
+        THEN: number_check
+
+  log_number_switch:
+    REASONING: false
+    SET:
+      pr_outcome = "Customer changed topic before number verification"
+      pr_log_reason = "Customer asked another question"
+      pr_after = "return_switch"
+    THEN: log_prep
 
   number_check:
     REASONING: false
@@ -938,10 +998,7 @@ FLOW:
 
   wrap_more:
     REASONING: false
-    SET:
-      pr_after = "offer"
-      pr_log_reason = "Customer wants more help"
-    THEN: log_prep
+    THEN: offer_topic
 
   wrap_new:
     REASONING: false
@@ -996,17 +1053,32 @@ FLOW:
     ON_RESULT:
       - IF: pr_after == "transfer"
         THEN: transfer_say
-      - IF: pr_after == "offer"
-        SET:
-          pr_after = "end"
-        RESPOND: "{{#if lang_th}}ได้เลยค่ะ ต้องการให้ช่วยเรื่องใดคะ{{/if}}{{#if lang_en}}Sure, what can I help you with?{{/if}}"
-        THEN: back_to_router
+      - IF: pr_after == "return_switch"
+        THEN: return_topic
+      - IF: pr_after == "router" AND pnp_switch_enabled == true AND (session.channel == "web_debug" OR session.channel == "chat")
+        THEN: return_topic
       - IF: pr_after == "router"
         THEN: back_to_router
       - IF: pr_after == "end"
         THEN: COMPLETE
       - ELSE:
         THEN: close_thanks
+
+  offer_topic:
+    REASONING: false
+    CLEAR: [pr_answer]
+    RESPOND: "{{#if lang_th}}ได้เลยค่ะ ต้องการให้ช่วยเรื่องใดคะ{{/if}}{{#if lang_en}}Sure, what can I help you with?{{/if}}"
+    ON_INPUT:
+      - IF: always
+        SET:
+          pr_sorry = false
+        THEN: pre_label
+
+  return_topic:
+    REASONING: false
+    SET:
+      pnp_switch_pending = true
+    THEN: COMPLETE
 
   back_to_router:
     REASONING: false

@@ -12,6 +12,7 @@ ABL: [AIS_PnP_Rewards_Privileges.agent.abl](abl/workflows/AIS_PnP_Rewards_Privil
 - Includes the former Product Information categories. For AIS Package, Premium Delivery, Entertainment, Food Delivery and Lucky Draw, use the campaign-list API; use the knowledge base for deeplinks and Food fallback. Other topics use the knowledge base. Show only offers supported by returned information.
 - A request to redeem an API campaign is handed to Points Account for OTP, confirmation and redemption. This is a user-approved deviation from SOP 8.5; Rewards does not redeem directly.
 - The FLOW implements wrap-up, an activity-log call, and gated information-link SMS for Food Delivery, LINE Sticker, electric appliances and Lucky Draw. Lucky Draw SMS additionally requires campaign-list status `20000`. These newer SMS paths require runtime verification.
+- The local Text routing draft separates clarification from final-answer wrap-up and returns a new Points Account or Problems clarification reply to Front Door. New wrap-up questions also return after the existing SMS and activity-log steps. See [routing acceptance cases](../front-door/routing.md); these changes are not Studio-verified.
 
 ## Dependencies and open items
 
