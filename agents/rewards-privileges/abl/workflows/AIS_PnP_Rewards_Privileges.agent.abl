@@ -340,6 +340,7 @@ FLOW:
     SET:
       rw_en = IF(conv_lang == "en", true, false)
       rw_th = IF(conv_lang == "en", false, true)
+      rw_reply_text = IF(session.channel == "web_debug" OR session.channel == "chat", REGEX_REPLACE(rw_reply_text, "(?m)^myAIS Deeplink [(]STG[)]: (https://mws-stg[.]adldigitalservice[.]com/openWebToApp[?]URI=[^\\s<>]+)[ \\t]*$", IF(rw_en, "myAIS: [Click](<$1>)", "myAIS: [คลิก](<$1>)")), rw_reply_text)
     RESPOND: |
       {{rw_reply_text}}
 

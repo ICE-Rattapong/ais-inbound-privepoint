@@ -18,6 +18,8 @@ Run in one approved Studio Text session with SMS disabled and without entering a
 
 At each switch, verify the activity-log attempt, Front Door intent replay on the latest message, and its direct handoff to the expected owner. A correct answer reached by a specialist-to-specialist handoff does not pass. Separately test a reply that continues the current task, an explicit stop, an unspecified request for more help, an Info clarification, and an ordinary completion with no replay. Review Voice and protected OTP input separately; do not broaden the Text trial to cover them.
 
+For Problems, verify that the old case is logged before clearing `pr_topic` and its case details at the return to Front Door. On re-entry (turn 5), classify the new issue rather than reusing the turn 3 topic or details. The return marker and the latest customer message must still reach Front Door; clearing a specialist field does not clear the platform's `intent.category`.
+
 The local draft targets the direct-parent Text path. Existing nested business handoffs (such as campaign redemption and Problem 202's balance branch) are not returnable under this draft. Nested return, other collection steps, Voice switching, and package validation remain open.
 
 ### Studio result: 17 Dec 2026

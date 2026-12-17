@@ -1,5 +1,5 @@
 AGENT: AIS_PnP_Points_Account
-VERSION: "0.6.0"
+VERSION: "0.5.0"
 DESCRIPTION: "AIS PnP points and account agent: AIS Points balance, AIS Points registration request, AIS Points registration information, and (0.8.0) campaign redeem handed over by the Product Information agent after OTP verification, in Thai and English, chat and voice."
 LANGUAGE: "th"
 
@@ -123,7 +123,6 @@ MEMORY:
     - offer_help
     - back_to_router
 
-  router:
     - name: pnp_switch_enabled
       type: boolean
       READONLY: true
@@ -132,9 +131,14 @@ MEMORY:
       type: boolean
       READONLY: true
       MODEL_VISIBLE: false
-    REASONING: true
+    - name: pb_number_scope
       type: string
       READONLY: true
+      MODEL_VISIBLE: false
+    - name: current_verified_scope_valid
+      type: boolean
+      READONLY: true
+      MODEL_VISIBLE: false
     # Set only by log_failed when the activity log write fails; the model cannot write it.
     - name: pb_log_failed
       type: boolean
@@ -143,10 +147,6 @@ MEMORY:
     - name: pb_log_attempted
       type: boolean
       READONLY: true
-    - name: pb_otp_sms_immediate
-      type: boolean
-      READONLY: true
-      MODEL_VISIBLE: false
     # Set only by ON_ERROR when the model provider's content filter refuses a turn.
     - name: safety_filter_hit
       type: boolean
@@ -275,6 +275,7 @@ FLOW:
     - reply_problem
     - reask
     - unclear_exhausted
+    - mark_current_number
     - own_number
     - own_number_check
     - ask_current_number
@@ -288,7 +289,6 @@ FLOW:
     - otp_start
     - otp_verify
     - otp_result
-    - otp_retry_limit_sms
     - otp_store_verified
     - sub_check
     - sub_found
@@ -347,6 +347,7 @@ FLOW:
     - finish_after_ack
     - feedback_survey
     - after_feedback
+    - clear_then_close
     - close_thanks
     - offer_help
     - back_to_router
@@ -520,12 +521,12 @@ FLOW:
         SET:
           lang_th = false
           lang_en = true
-        THEN: close_thanks
+        THEN: clear_then_close
       - ELSE:
         SET:
           lang_th = true
           lang_en = false
-        THEN: close_thanks
+        THEN: clear_then_close
 
   # Hands a campaign, privilege or reward question to the Rewards agent with the customer's own message.
   to_rewards:
@@ -548,6 +549,11 @@ FLOW:
     AVAILABLE_TOOLS: [handoff_to_AIS_PnP_Problems]
     MAX_TURNS: 2
     THEN: back_to_router
+
+  clear_then_close:
+    REASONING: false
+    CLEAR: [current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pb_own_raw, pb_own_num, pb_own_masked]
+    THEN: close_thanks
 
   close_thanks:
     REASONING: true
@@ -693,7 +699,7 @@ FLOW:
       _meta.pnp_api_error = IF(TO_STRING(COALESCE(redeemResult.status, "")) != "", "redeem", "profile")
       _meta.pnp_txn_status = IF(TO_STRING(COALESCE(redeemResult.status, "")) != "", "failed", "none")
       pb_outcome = "Service unavailable"
-    RESPOND: "{{#if lang_th}}ขออภัยค่ะ ขณะนี้ระบบไม่สามารถให้บริการได้ กรุณาลองใหม่อีกครั้งภายหลังค่ะ คุณลูกค้าสามารถสมัครสมาชิก AIS Points ได้ทางแอป myAIS {{myais_deeplink}} ค่ะ{{/if}}{{#if lang_en}}Sorry, the service is unavailable right now. Please try again later. You can register for AIS Points on the myAIS app {{myais_deeplink}}{{/if}}"
+    RESPOND: "{{#if lang_th}}ขออภัยค่ะ ขณะนี้ระบบไม่สามารถให้บริการได้ กรุณาลองใหม่อีกครั้งภายหลังค่ะ คุณลูกค้าสามารถสมัครสมาชิก AIS Points ได้ทางแอป myAIS{{#if myais_deeplink}} [คลิก](<{{myais_deeplink}}>){{/if}} ค่ะ{{/if}}{{#if lang_en}}Sorry, the service is unavailable right now. Please try again later. You can register for AIS Points on the myAIS app{{#if myais_deeplink}} [Click](<{{myais_deeplink}}>){{/if}}{{/if}}"
     VOICE:
       PLAIN_TEXT: "{{#if lang_th}}ขออภัยค่ะ ขณะนี้ระบบไม่สามารถให้บริการได้ กรุณาลองใหม่อีกครั้งภายหลังค่ะ คุณลูกค้าสามารถสมัครสมาชิก AIS Points ได้ทางแอป myAIS ค่ะ{{/if}}{{#if lang_en}}Sorry, the service is unavailable right now. Please try again later. You can register for AIS Points on the myAIS app.{{/if}}"
     THEN: ask_wrap_up
@@ -718,6 +724,7 @@ FLOW:
 
   after_log:
     REASONING: false
+    CLEAR: [pb_mobile, otp_mobile, otp_status, otp_reason, otp_verified_mobile, otp_verified_at, pb_number_scope, pb_found, pb_found_masked, pb_num_raw, pb_num_text, pb_num_spoken, pb_scan_text, pb_scan_spoken, pb_recent, pb_sub_msisdn, pb_bypass_key, pb_sms_phone, ptsResult, profileResult, redeemResult, smsResult, logResult]
     ON_RESULT:
       - IF: pb_after == "switch"
         THEN: return_topic
@@ -726,9 +733,10 @@ FLOW:
       - IF: pb_after == "router"
         THEN: reset_new_question
       - IF: pb_after == "end"
+        CLEAR: [current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pb_own_raw, pb_own_num, pb_own_masked]
         THEN: COMPLETE
       - ELSE:
-        THEN: close_thanks
+        THEN: clear_then_close
 
   reset_new_question:
     REASONING: false
@@ -769,13 +777,14 @@ FLOW:
     REASONING: false
     ON_RESULT:
       - IF: pb_log_attempted == true
+        CLEAR: [current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pb_own_raw, pb_own_num, pb_own_masked]
         THEN: COMPLETE
       - ELSE:
         THEN: log_prep
 
   pb_start:
     REASONING: false
-    CLEAR: [pb_mobile, pb_answer, pb_log_id, otp_mobile, otp_status, otp_reason, otp_verified_mobile, otp_verified_at, ptsResult, profileResult, redeemResult, smsResult, logResult, pb_exp_date, pb_exp_points, pb_profile_ok]
+    CLEAR: [pb_mobile, pb_answer, pb_log_id, otp_mobile, otp_status, otp_reason, otp_verified_mobile, otp_verified_at, pb_number_scope, ptsResult, profileResult, redeemResult, smsResult, logResult, pb_exp_date, pb_exp_points, pb_profile_ok]
     SET:
       # Reporting fields (runtime analytics dimensions, _meta.*).
       _meta.pnp_route = "points"
@@ -788,7 +797,6 @@ FLOW:
       otp_requested = false
       pb_log_attempted = false
       pb_log_failed = false
-      pb_otp_sms_immediate = false
       pb_variant = COALESCE(pb_variant, "balance")
       pb_unclear = 0
       pb_uc3 = false
@@ -909,13 +917,9 @@ FLOW:
   own_prep:
     REASONING: false
     ON_RESULT:
-      - IF: current_verified_number IS SET AND current_verified_number matches "^0[0-9]{9}$" AND current_verified_session_id IS SET AND session_id IS SET AND current_verified_session_id == session_id AND current_verified_at IS SET AND timestamp(current_verified_at) <= timestamp(NOW()) AND timestamp(current_verified_at) + duration("600s") > timestamp(NOW())
+      - IF: current_verified_scope_valid == true AND current_verified_number IS SET AND current_verified_number matches "^0[0-9]{9}$" AND current_verified_session_id IS SET AND session_id IS SET AND current_verified_session_id == session_id AND current_verified_at IS SET AND timestamp(current_verified_at) <= timestamp(NOW()) AND timestamp(current_verified_at) + duration("600s") > timestamp(NOW())
         SET:
           pb_own_raw = current_verified_number
-        THEN: own_prep2
-      - IF: session.channel != "voice" AND TO_STRING(COALESCE(verified_msisdn, session.verified_msisdn, "")) matches "^0[0-9]{9}$"
-        SET:
-          pb_own_raw = TO_STRING(COALESCE(verified_msisdn, session.verified_msisdn, ""))
         THEN: own_prep2
       - ELSE:
         SET:
@@ -928,13 +932,7 @@ FLOW:
       pb_own_num = REGEX_REPLACE(REGEX_REPLACE(pb_own_raw, "[^0-9]", ""), "^66([0-9]{9})$", "0$1")
       pb_own_masked = MASK(pb_own_num, "3*3")
     ON_RESULT:
-      - IF: pb_variant != "registration_check" AND pb_variant != "registration_info" AND pb_variant != "campaign_redeem" AND pb_own_num matches "^0[0-9]{9}$"
-        SET:
-          pb_own_q = true
-          pb_no_found = false
-          pb_has_found = false
-        THEN: ask_number_choice
-      - IF: pb_variant == "campaign_redeem" AND pb_own_num matches "^0[0-9]{9}$"
+      - IF: pb_own_num matches "^0[0-9]{9}$"
         SET:
           pb_own_q = true
           pb_no_found = false
@@ -1072,7 +1070,7 @@ FLOW:
       pb_reg_q = IF(pb_variant == "registration_check", true, false)
       pb_rdm_q = IF(pb_variant == "campaign_redeem", true, false)
       pb_chk_q = IF(pb_variant == "registration_check" OR pb_variant == "campaign_redeem", false, true)
-    RESPOND: "{{#if pb_has_found}}{{#if lang_th}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}เบอร์ {{pb_found_masked}} เป็นเบอร์ที่คุณลูกค้าใช้อยู่ปัจจุบัน หรือเป็นเบอร์อื่นคะ{{/if}}{{#if lang_en}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}Is {{pb_found_masked}} your current mobile number, or another number?{{/if}}{{/if}}{{#if pb_no_found}}{{#if lang_th}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}{{#if pb_chk_q}}ต้องการตรวจสอบคะแนนของเบอร์ที่ใช้อยู่ปัจจุบัน หรือเบอร์อื่นคะ{{/if}}{{#if pb_reg_q}}ต้องการลงทะเบียน AIS Points ด้วยเบอร์ที่ใช้อยู่ปัจจุบัน หรือเบอร์อื่นคะ{{/if}}{{#if pb_rdm_q}}ต้องการแลก {{pb_rdm_name}} ด้วยเบอร์ที่ใช้อยู่ปัจจุบัน หรือเบอร์อื่นคะ{{/if}}{{/if}}{{#if lang_en}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}{{#if pb_chk_q}}Would you like to check points for your current mobile number or another number?{{/if}}{{#if pb_reg_q}}Would you like to register for AIS Points with your current mobile number or another number?{{/if}}{{#if pb_rdm_q}}Would you like to redeem {{pb_rdm_name}} with your current mobile number or another number?{{/if}}{{/if}}{{/if}}{{#if pb_own_q}}{{#if lang_th}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}เบอร์ปัจจุบันของคุณลูกค้าคือ {{pb_own_masked}} ต้องการ{{#if pb_rdm_q}}แลกสิทธิ์ด้วย{{/if}}{{#if pb_chk_q}}ตรวจสอบคะแนนของ{{/if}}เบอร์นี้ หรือเบอร์อื่นคะ{{/if}}{{#if lang_en}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}Your current number is {{pb_own_masked}}. Would you like to {{#if pb_rdm_q}}redeem with{{/if}}{{#if pb_chk_q}}check{{/if}} this number or another number?{{/if}}{{/if}}"
+    RESPOND: "{{#if pb_has_found}}{{#if lang_th}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}เบอร์ {{pb_found_masked}} เป็นเบอร์ที่คุณลูกค้าใช้อยู่ปัจจุบัน หรือเป็นเบอร์อื่นคะ{{/if}}{{#if lang_en}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}Is {{pb_found_masked}} your current mobile number, or another number?{{/if}}{{/if}}{{#if pb_no_found}}{{#if lang_th}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}{{#if pb_chk_q}}ต้องการตรวจสอบคะแนนของเบอร์ที่ใช้อยู่ปัจจุบัน หรือเบอร์อื่นคะ{{/if}}{{#if pb_reg_q}}ต้องการลงทะเบียน AIS Points ด้วยเบอร์ที่ใช้อยู่ปัจจุบัน หรือเบอร์อื่นคะ{{/if}}{{#if pb_rdm_q}}ต้องการแลก {{pb_rdm_name}} ด้วยเบอร์ที่ใช้อยู่ปัจจุบัน หรือเบอร์อื่นคะ{{/if}}{{/if}}{{#if lang_en}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}{{#if pb_chk_q}}Would you like to check points for your current mobile number or another number?{{/if}}{{#if pb_reg_q}}Would you like to register for AIS Points with your current mobile number or another number?{{/if}}{{#if pb_rdm_q}}Would you like to redeem {{pb_rdm_name}} with your current mobile number or another number?{{/if}}{{/if}}{{/if}}{{#if pb_own_q}}{{#if lang_th}}{{#if pb_sorry}}ขออภัยค่ะ ไม่แน่ใจว่าเข้าใจถูกต้อง {{/if}}เบอร์ปัจจุบันของคุณลูกค้าคือ {{pb_own_masked}} ต้องการ{{#if pb_rdm_q}}แลกสิทธิ์ด้วย{{/if}}{{#if pb_chk_q}}ตรวจสอบคะแนนของ{{/if}}{{#if pb_reg_q}}ลงทะเบียน AIS Points ด้วย{{/if}}เบอร์นี้ หรือเบอร์อื่นคะ{{/if}}{{#if lang_en}}{{#if pb_sorry}}Sorry, I didn't quite catch that. {{/if}}Your current number is {{pb_own_masked}}. Would you like to {{#if pb_rdm_q}}redeem with{{/if}}{{#if pb_chk_q}}check{{/if}}{{#if pb_reg_q}}register AIS Points with{{/if}} this number or another number?{{/if}}{{/if}}"
     ON_INPUT:
       - IF: always
         SET:
@@ -1135,6 +1133,7 @@ FLOW:
     ON_EXHAUSTED: otp_failed_info
     SET:
       pb_ask = "uc3_number"
+      pb_number_scope = "other"
     RESPOND: "{{#if lang_th}}รบกวนแจ้งหมายเลขโทรศัพท์มือถือ 10 หลักค่ะ{{/if}}{{#if lang_en}}Please enter your 10-digit mobile number.{{/if}}"
     ON_INPUT:
       - IF: always
@@ -1163,6 +1162,7 @@ FLOW:
     ON_EXHAUSTED: otp_failed_info
     SET:
       pb_ask = "uc3_otp_number"
+      pb_number_scope = "other"
     RESPOND: "{{#if lang_th}}รบกวนแจ้งหมายเลขโทรศัพท์มือถือ 10 หลักค่ะ ระบบจะส่งรหัส OTP ทาง SMS ไปที่เบอร์นี้ค่ะ{{/if}}{{#if lang_en}}Please enter your 10-digit mobile number. We'll send a one-time password to it by SMS.{{/if}}"
     ON_INPUT:
       - IF: always
@@ -1235,7 +1235,7 @@ FLOW:
       - IF: pb_ask == "has_number" AND pb_answer == "no"
         THEN: ask_other_number
       - IF: pb_ask == "number_choice" AND pb_answer == "current"
-        THEN: own_number
+        THEN: mark_current_number
       - IF: pb_ask == "number_choice" AND pb_answer == "other" AND pb_has_found == true
         THEN: use_found_other
       - IF: pb_ask == "number_choice" AND pb_answer == "other"
@@ -1305,18 +1305,19 @@ FLOW:
       - ELSE:
         THEN: otp_failed_info
 
-  # 0.4.0: current number may come from OTP cache or chat Front Door verified_msisdn.
-  # Voice ANI is not trusted; every unverified/typed number goes through OTP.
+  mark_current_number:
+    REASONING: false
+    SET:
+      pb_number_scope = "current"
+    THEN: own_number
+
+  # Only an OTP-verified current number in this session may skip another OTP.
   own_number:
     REASONING: false
     ON_RESULT:
-      - IF: current_verified_number IS SET AND current_verified_number matches "^0[0-9]{9}$" AND current_verified_session_id IS SET AND session_id IS SET AND current_verified_session_id == session_id AND current_verified_at IS SET AND timestamp(current_verified_at) <= timestamp(NOW()) AND timestamp(current_verified_at) + duration("600s") > timestamp(NOW())
+      - IF: current_verified_scope_valid == true AND current_verified_number IS SET AND current_verified_number matches "^0[0-9]{9}$" AND current_verified_session_id IS SET AND session_id IS SET AND current_verified_session_id == session_id AND current_verified_at IS SET AND timestamp(current_verified_at) <= timestamp(NOW()) AND timestamp(current_verified_at) + duration("600s") > timestamp(NOW())
         SET:
           pb_own_raw = current_verified_number
-        THEN: own_number_check
-      - IF: session.channel != "voice" AND TO_STRING(COALESCE(verified_msisdn, session.verified_msisdn, "")) matches "^0[0-9]{9}$"
-        SET:
-          pb_own_raw = TO_STRING(COALESCE(verified_msisdn, session.verified_msisdn, ""))
         THEN: own_number_check
       - ELSE:
         SET:
@@ -1352,6 +1353,8 @@ FLOW:
     REASONING: false
     MAX_ATTEMPTS: 3
     ON_EXHAUSTED: otp_failed_info
+    SET:
+      pb_number_scope = "current"
     RESPOND: "{{#if lang_th}}รบกวนแจ้งหมายเลขโทรศัพท์ปัจจุบัน 10 หลักค่ะ{{/if}}{{#if lang_en}}Please tell me your current 10-digit mobile number.{{/if}}"
     ON_INPUT:
       - IF: always
@@ -1397,6 +1400,7 @@ FLOW:
     MAX_ATTEMPTS: 3
     ON_EXHAUSTED: otp_failed_info
     SET:
+      pb_number_scope = "other"
       pb_reg_q = IF(pb_variant == "registration_check", true, false)
       pb_rdm_q = IF(pb_variant == "campaign_redeem", true, false)
       pb_chk_q = IF(pb_variant == "registration_check" OR pb_variant == "campaign_redeem", false, true)
@@ -1448,6 +1452,7 @@ FLOW:
   use_found_other:
     REASONING: false
     SET:
+      pb_number_scope = "other"
       pb_mobile = pb_found
     THEN: pb_track_number
 
@@ -1461,7 +1466,6 @@ FLOW:
     CLEAR: [otp_status, otp_reason, otp_verified_mobile, otp_verified_at]
     SET:
       otp_mobile = pb_mobile
-      pb_otp_sms_immediate = false
       pb_bypass_list = REPLACE(REPLACE(",XL,", "XL", TRIM(TO_STRING(COALESCE(config.PA_TEST_OTP_BYPASS_NUMBERS, "")))), " ", "")
       pb_bypass_key = REPLACE(",XM,", "XM", pb_mobile)
     ON_RESULT:
@@ -1503,29 +1507,28 @@ FLOW:
       # Success counts only for the number this agent asked the OTP agent to verify.
       - IF: otp_status == "success" AND otp_verified_mobile IS SET AND otp_verified_mobile == otp_mobile AND otp_verified_at IS SET
         THEN: otp_store_verified
-      - IF: otp_status == "failed" AND otp_reason == "retry_limit" AND pb_variant != "campaign_redeem"
-        THEN: otp_retry_limit_sms
       - ELSE:
         THEN: otp_failed_info
-
-  otp_retry_limit_sms:
-    REASONING: false
-    SET:
-      pb_otp_sms_immediate = true
-    ON_RESULT:
-      - IF: lang_th == true
-        THEN: sms_points_promo_th
-      - ELSE:
-        THEN: sms_points_promo_en
 
   otp_store_verified:
     REASONING: false
     SET:
-      current_verified_number = otp_verified_mobile
-      current_verified_session_id = session_id
-      current_verified_at = otp_verified_at
       pb_mobile = otp_verified_mobile
     ON_RESULT:
+      - IF: pb_number_scope == "current" AND pb_variant == "campaign_redeem"
+        SET:
+          current_verified_number = otp_verified_mobile
+          current_verified_session_id = session_id
+          current_verified_at = otp_verified_at
+          current_verified_scope_valid = true
+        THEN: rdm_confirm
+      - IF: pb_number_scope == "current"
+        SET:
+          current_verified_number = otp_verified_mobile
+          current_verified_session_id = session_id
+          current_verified_at = otp_verified_at
+          current_verified_scope_valid = true
+        THEN: sub_check
       - IF: pb_variant == "campaign_redeem"
         THEN: rdm_confirm
       - ELSE:
@@ -1636,7 +1639,7 @@ FLOW:
       pb_balance_en = REPLACE(pb_balance_en, "EXP", IF(pb_exp_points != null, REPLACE(REPLACE(" EP points expire on DATE.", "EP", TO_STRING(pb_exp_points)), "DATE", pb_exp_date), ".") )
       pb_balance_voice_th = REPLACE(REPLACE(REPLACE("PREFIXคุณมีคะแนน AIS Points คงเหลือ BAL คะแนนEXP ค่ะ", "PREFIX", pb_reg_prefix_th), "BAL", TO_STRING(ptsResult.balancePoints)), "EXP", IF(pb_exp_points != null, REPLACE(REPLACE(" โดย EP คะแนนจะหมดอายุวันที่ DATE", "EP", TO_STRING(pb_exp_points)), "DATE", pb_exp_date_voice), "") )
       pb_balance_voice_en = REPLACE(REPLACE(REPLACE("PREFXYou have BAL AIS Points.EXP", "PREFX", pb_reg_prefix_en), "BAL", TO_STRING(ptsResult.balancePoints)), "EXP", IF(pb_exp_points != null, REPLACE(REPLACE(" EP points expire on DATE.", "EP", TO_STRING(pb_exp_points)), "DATE", pb_exp_date_voice), ".") )
-    RESPOND: "{{pb_balance_th}}{{#if lang_en}}{{pb_balance_en}}{{/if}}"
+    RESPOND: "{{#if lang_th}}{{pb_balance_th}}{{/if}}{{#if lang_en}}{{pb_balance_en}}{{/if}}"
     VOICE:
       PLAIN_TEXT: "{{pb_balance_voice_th}}{{#if lang_en}}{{pb_balance_voice_en}}{{/if}}"
     THEN: ask_wrap_up
@@ -1720,11 +1723,9 @@ FLOW:
         THEN: finish_after_ack
       - IF: pb_log_attempted == true
         THEN: after_log
-      - IF: pb_otp_sms_immediate == true
-        THEN: after_sms
-      - IF: pb_sms_kind == "otp" AND lang_th == true
+      - IF: config.AIS_PNP_SMS_ENABLED == "true" AND pb_sms_kind == "otp" AND lang_th == true
         THEN: sms_points_promo_th
-      - IF: pb_sms_kind == "otp"
+      - IF: config.AIS_PNP_SMS_ENABLED == "true" AND pb_sms_kind == "otp"
         THEN: sms_points_promo_en
       - ELSE:
         THEN: after_sms
@@ -1771,7 +1772,7 @@ FLOW:
     RESPOND: "{{#if lang_th}}ระบบกำลังดำเนินการสมัครสมาชิก AIS Points ให้เบอร์ {{pb_number_masked}} ค่ะ กรุณารอรับ SMS ค่ะ{{/if}}{{#if lang_en}}Your AIS Points registration for number {{pb_number_masked}} is in process. Please wait for an SMS.{{/if}}"
     THEN: ask_wrap_up
 
-  # For retry_limit the SMS is attempted before this step; other OTP-failed paths retain their existing timing.
+  # OTP failed: the myAIS help and wrap-up precede any configured SMS and activity log.
   # 0.9.48: one KB step per language, so the answer language is fixed (the model had switched an English chat to Thai).
   otp_failed_info:
     REASONING: false
@@ -1870,7 +1871,7 @@ FLOW:
     SET:
       pb_ask = "wrap_up"
     RESPOND: |
-      {{pb_kb_answer}} {{myais_deeplink}}
+      {{pb_kb_answer}}{{#if myais_deeplink}}{{#if lang_th}} [คลิก](<{{myais_deeplink}}>){{/if}}{{#if lang_en}} [Click](<{{myais_deeplink}}>){{/if}}{{/if}}
 
       {{#if lang_th}}มีอะไรให้ช่วยเพิ่มเติมไหมคะ{{/if}}{{#if lang_en}}Is there anything else I can help you with?{{/if}}
     VOICE:
@@ -1937,11 +1938,7 @@ FLOW:
     SET:
       pb_sms_send_status = IF(TO_STRING(COALESCE(smsResult.resultCode, "")) == "200", "sent", "not_sent")
       pb_outcome = IF(pb_sms_send_status == "sent", "AIS Points OTP SMS request submitted", "AIS Points OTP SMS result not confirmed")
-    ON_RESULT:
-      - IF: pb_otp_sms_immediate == true
-        THEN: otp_failed_info
-      - ELSE:
-        THEN: after_sms
+    THEN: after_sms
 
   service_unavailable:
     REASONING: false
@@ -1949,7 +1946,7 @@ FLOW:
       _meta.pnp_api_error = IF(TO_STRING(COALESCE(redeemResult.status, "")) != "", "redeem", IF(TO_STRING(COALESCE(profileResult.resultCode, "")) != "", "profile", "points"))
       _meta.pnp_txn_status = IF(TO_STRING(COALESCE(redeemResult.status, "")) != "", "failed", "none")
       pb_outcome = "Service unavailable"
-    RESPOND: "{{#if lang_th}}ขออภัยค่ะ ขณะนี้ระบบไม่สามารถให้บริการได้ กรุณาลองใหม่อีกครั้งภายหลัง หรือตรวจสอบคะแนนได้ทางแอป myAIS และลิงก์ myAIS {{myais_deeplink}} ค่ะ{{/if}}{{#if lang_en}}Sorry, the service is unavailable right now. Please try again later. You can also check your points balance on the myAIS app and the myAIS link {{myais_deeplink}}{{/if}}"
+    RESPOND: "{{#if lang_th}}ขออภัยค่ะ ขณะนี้ระบบไม่สามารถให้บริการได้ กรุณาลองใหม่อีกครั้งภายหลัง หรือตรวจสอบคะแนนได้ทางแอป myAIS{{#if myais_deeplink}} [คลิก](<{{myais_deeplink}}>){{/if}} ค่ะ{{/if}}{{#if lang_en}}Sorry, the service is unavailable right now. Please try again later. You can also check your points balance on the myAIS app{{#if myais_deeplink}} [Click](<{{myais_deeplink}}>){{/if}}{{/if}}"
     VOICE:
       PLAIN_TEXT: "{{#if lang_th}}ขออภัยค่ะ ขณะนี้ระบบไม่สามารถให้บริการได้ กรุณาลองใหม่อีกครั้งภายหลัง หรือตรวจสอบคะแนนได้ทางแอป myAIS ค่ะ{{/if}}{{#if lang_en}}Sorry, the service is unavailable right now. Please try again later. You can also check your points balance on the myAIS app.{{/if}}"
     THEN: ask_wrap_up
@@ -1959,11 +1956,7 @@ FLOW:
     SET:
       pb_sms_send_status = "not_sent"
       pb_outcome = "AIS Points OTP SMS request failed"
-    ON_RESULT:
-      - IF: pb_otp_sms_immediate == true
-        THEN: otp_failed_info
-      - ELSE:
-        THEN: after_sms
+    THEN: after_sms
 
   log_prep:
     REASONING: false

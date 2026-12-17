@@ -30,6 +30,7 @@ Confirm the activity-log asset number, production channel values, SMS availabili
 | 2026-12-14 | Undelivered reward | Reached the Problems number question. |
 | 2026-12-14 | Refrigerator not in mock KB | Correctly reported no matching item and displayed alternatives, but did not enter wrap-up. |
 | 2026-12-14 | Food Delivery through Front Door | Campaign API and KB were called; a retest displayed a list, STG deeplink and wrap-up. Offer relevance and language consistency still need review. An earlier check read only paragraphs and could not establish whether list items were displayed. |
+| 2026-12-17 | Loyalty History in Studio Text (Thai `f06a4c4f`, English `8e29653a`) | Each reply rendered one clickable myAIS label (`คลิก` / `Click`) with the unchanged STG destination. No phone number, OTP, or transaction confirmation was entered. |
 | 2026-12-14 | English AIS Points transfer to Bangchak | Returned the outbound STG link and wrap-up. |
 | 2026-12-14 | Transfer from a bank, partner unspecified | Routed to Rewards, but `rw_answer` ended with consecutive empty model responses rather than asking for the partner. |
 | 2026-12-14 | Registration conditions through Front Door | Incorrectly routed to Rewards. The raw response included `*550*2#`, but the Studio-rendered text displayed `5502#`; markdown rendering of USSD codes needs correction and retesting. |

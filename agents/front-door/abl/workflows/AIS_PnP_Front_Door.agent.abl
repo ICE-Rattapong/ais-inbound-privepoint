@@ -129,6 +129,7 @@ MEMORY:
     - name: verified_msisdn
       type: string
       READONLY: true
+      RESET: never
 
 RETURN_HANDLERS:
   replay_topic_switch:

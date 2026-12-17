@@ -161,7 +161,7 @@ Tell the customer the AIS Points balance and the points that expire soon for a n
 
 **Step 2: Ask "Would you like to check the current number you are using, or another number?"**
 - Always ask this after any yes. Never skip it, even if the customer typed a number earlier.
-- Never ask "Is 09x your current number?".
+- On the first request, do not ask "Is 09x your current number?". For a later request in the same conversation, confirm the masked, previously verified current number before reusing it, as specified in Section 6.
 
 **Step 3a: Current number**
 - Obtain and validate the 10-digit number. Verify it by OTP before the points lookup unless the current-number verification is reusable under Section 6.
@@ -309,7 +309,13 @@ Prove the customer owns a number before showing or changing its data.
 
 ### 6.4 Process Flow
 
-**Step 1:** Reuse a verified current number only when it is the same number in the same session and less than 10 minutes have elapsed since successful verification. Reject missing or future verification timestamps. Other numbers require a new verification and are not retained for reuse. Never retain the OTP code for reuse.
+**Step 1: Identify the number and verification scope**
+- Retain the verified current number while the customer continues the same conversation; a new question or a handoff must not clear it. Before reusing it for a later request, show the masked number and obtain the customer's confirmation.
+- Reuse its verification only for the same number in the same session, less than 10 minutes after successful verification. Missing, future or expired verification timestamps require a new OTP.
+- Another number requires a new verification. Retain it only until the activity log has been attempted, then clear the number and its other-number state; do not retain it for another request or replace the verified current number with it. Preserve any closing work that needs the number before clearing it.
+- When the customer has no further questions and ends the conversation, clear the retained current number and its verification state after any closing work that requires them. Never retain an OTP code for reuse.
+
+Implementation status: the 2026-12-17 Points Account working draft was updated to distinguish current and other numbers and clear transaction fields after the activity-log attempt. Compilation and source readback passed, but verification reuse, cleanup, handoffs, inactivity and conversation-end behavior remain untested at runtime. Other agents' session-end behavior has not been verified.
 
 **Step 2: Send the OTP**
 - Imported tool: `gsso_px_pointpriv__sendotpviasmsoremail`. Confirm its input and response schema before implementation.
@@ -420,6 +426,7 @@ Working-draft deviation approved by the user: Food Delivery uses the campaign-li
 **Step 2:** Pick the use case. For premium delivery, lucky draw, entertainment and telecom packages, use imported tool `nlp_px_pointpriv__getcampaignlistlegacyapi` after confirming its request/response contract. Otherwise search the knowledge base.
 **Step 3:** Judge relevance. One match → show it. Several → list options and ask which one. None → no-match message.
 **Step 4:** Show the item with the myAIS deep link for its category (MYAIS_LINK_UC* config).
+In Studio chat, display myAIS link labels as `คลิก` (Thai) or `Click` (English), with the original approved URL as the destination. If there is no link, do not show a clickable label. This presentation change does not replace the URL in SMS or introduce an API field.
 **Step 5:** Send the SMS with the link (only if AIS_PNP_SMS_ENABLED is "true"), then log.
 
 ### 8.5 Business Rules
@@ -476,6 +483,7 @@ End every use case the same way in all agents.
 - When the current request is resolved, ask “มีอะไรให้ช่วยเพิ่มเติมไหมคะ” (“Is there anything else I can help you with?”) and wait for the customer's reply. Resolving the current request is not the same as ending the conversation. If the customer has already explicitly asked to end the conversation, do not ask again.
 - When the customer is finished: thank the customer, show feedback when enabled, attempt the activity log, then finish.
 - When the customer wants help with another topic: record the previous outcome and return the new question to Front Door for classification. If the topic is not yet provided, ask what help is needed first.
+- Preserve the verified current number across follow-up questions and handoffs; clear it at conversation end. Clear another number and its state after the activity log has been attempted, as specified in Section 6.
 - Preserve the immediate SMS-3 exception after the OTP retry limit and the campaign-redemption exception in Section 3.
 - These requirements are not yet implemented consistently. Front Door return handling, nested specialist handoffs, feedback and activity logging require validation.
 - Profile checking is part of Points Account. The user confirmed that the separate developer-only `AIS_Profile_Check_Test` is outside the scope of this change; it is not deleted or exposed to customers.

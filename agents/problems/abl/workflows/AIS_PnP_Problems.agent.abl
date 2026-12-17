@@ -1076,6 +1076,7 @@ FLOW:
 
   return_topic:
     REASONING: false
+    CLEAR: [pr_topic, pr_answer, pr_details, pr_mobile_in, pr_kb_answer, pr_topic_th, pr_topic_en, pr_log_id]
     SET:
       pnp_switch_pending = true
     THEN: COMPLETE
