@@ -41,12 +41,20 @@ Agent topology (must be kept):
 | AIS_PnP_Rewards_Privileges | FLOW agent | Campaigns, privileges, programme rules, points transfer. |
 | AIS_Pnp_OTP_Agent | FLOW agent, shared | OTP check. Called by HANDOFF and returns to the caller agent. |
 
+### 1.1 Common customer-facing language and wording
+
+- Customer-facing agents use Thai or English consistently for each reply. Follow an explicit language request; otherwise use the language of the customer's latest substantive message. For a number, short selection or product name alone, retain the previous conversation language. If none is known, use the configured default.
+- Use concise, natural, polite language. In Thai use "ค่ะ", "พอยท์" and "สิทธิ์" where appropriate; in English use "points" and "chance" where appropriate. Preserve brand names, product models, amounts, dates and links exactly; translate surrounding descriptions and terms without changing their meaning.
+- Answer the question actually asked. When several options match, distinguish them using supported details and ask the customer to select one; do not guess a selection. Retain the displayed order for a numbered reply and clarify if the choice is ambiguous or unavailable.
+- Ask one question at a time. While waiting for an option or other clarification, do not append the general wrap-up question. Give the wrap-up after the answer is complete.
+- These are shared requirements, not proof of implementation across agents. The Rewards local prototype is being adapted first; other agents and chat/voice behavior require verification.
+
 ---
  ห
 ## 2. Routing (Front Door)
 
 ### 2.1 Purpose
-Classify each customer message into exactly one intent and hand it to the right specialist agent.
+Front Door is the sole authority for classifying a new customer request and choosing its specialist. Replies that continue an active task and protected verification input are not new requests merely because they are new messages.
 
 ### 2.2 Trigger Conditions
 - Every new session and every message that returns to the router.
@@ -77,7 +85,7 @@ Classify each customer message into exactly one intent and hand it to the right 
 - rewards_privileges_request with a parcel or delivery word (parcel, deliver, tracking, พัสดุ, จัดส่ง, ตีกลับ, ชำรุด, ยังไม่ได้รับ) → AIS_PnP_Problems.
 - Other rewards_privileges_request → AIS_PnP_Rewards_Privileges.
 - Everything else → AIS_PnP_Points_Account.
-- Pass full history and the channel fields. EXPECT_RETURN false.
+- Pass full history and the channel fields. The current Artemis working draft uses `EXPECT_RETURN: false`; this describes the existing behavior, not an implementation of the central-routing requirement below.
 
 ### 2.5 Business Rules
 - The Front Door never replies to the customer, never asks a clarifying question, and never uses emoji.
@@ -97,6 +105,8 @@ Classify each customer message into exactly one intent and hand it to the right 
 
 ### 2.7 Multi-question and unclear requests (approved guidance; implementation pending)
 
+- Front Door alone classifies each new intent and decides its destination, including each question in a multi-intent message and a change of topic during an active conversation. Specialists answer or perform their own assigned work; they may recognize that a request is outside the current task and return the latest non-sensitive question, but must not choose another specialist for a new intent.
+- A specialist-to-specialist handoff must not substitute for Front Door's decision on a new intent. Preserve existing handoffs that are steps within the same authorized task, such as OTP verification and campaign redemption, without treating sensitive verification input as a new intent; their contracts and cancellation behavior must remain intact.
 - For one AIS Points and Privileges question and one out-of-scope question, answer the AIS Points and Privileges question first, then hand the conversation to Genesys/Genie. The transfer integration and its contract remain TBD; do not report a successful transfer without confirmation.
 - For two AIS Points and Privileges questions, answer the first, clarify the next question, classify its intent, and answer it.
 - If the system cannot understand the customer's question, ask whether they want to talk to a live agent. If they decline, ask whether they need other help and close if they do not.
@@ -132,6 +142,8 @@ Classify each customer message into exactly one intent and hand it to the right 
 - A further approved Text trial made Rewards → Problems returnable to test nested propagation. Its initial information request produced a generic error; the trace included a maximum-iterations warning at the Points Account `to_rewards` step. A retry reached Problems through Points Account, not through the intended Rewards → Problems route, so the proposed nested return was not exercised. No number or OTP was entered and no registration, redemption, transfer or ticket was submitted. All four drafts were restored and verified. The cause of the generic error was not established.
 - In an approved Text session using the restored drafts and a real test device, the OTP flow reached its protected code prompt after the send step. A request to cancel the points check and ask about rewards instead was treated as an invalid OTP attempt; the OTP agent remained active and reported two attempts remaining. The request arrived more than five minutes after the OTP prompt, so this does not establish behavior within the configured OTP lifetime. No OTP was entered or read, and no points lookup, registration, redemption, transfer or ticket was performed. SMS delivery to the device was not verified.
 - In a further approved Text trial, a temporary prototype made Rewards → Problems returnable. When the customer changed from a problem to rewards while Problems awaited a number, the trace showed Problems → Rewards → Front Door, resume-intent at both returns, and Front Door → Rewards. Rewards answered the new topic, but its response was in English despite a Thai question. A subsequent change from the rewards clarification to a points-balance request went directly from Rewards to Points, bypassing Front Door, so the trial did not meet the full routing requirement. No number, OTP or transaction was submitted. All four drafts were restored and verified; normal completion, other input steps and package validation remain unverified.
+- On 18 Dec, two approved Text trials isolated a direct Points → Front Door → Rewards switch. The first handoff was permanent despite a matching returnable route and produced an error; replacing the existing Points route rather than adding a duplicate yielded a successful direct return and Rewards answer in the second trial. The latter used unconditional intent replay and does not establish safe ordinary completion, multi-intent handling, or other directions. Activity logs were called; no phone number, OTP, SMS, or registration, redemption, or transfer transaction was submitted. Both working drafts were restored and verified. See [routing trial details](../front-door/routing.md#direct-return-trials-18-dec-2026).
+- A subsequent approved Text trial traced all six requested switches through Front Door in one session, but repeated the registration-information answer, asked to register when only information was requested, and answered a Thai Rewards request in English. Multi-intent, nested handoffs, protected inputs, voice, and package validation remain open. All four drafts were restored and verified; see [six-direction trial](../front-door/routing.md#six-direction-trial-18-dec-2026).
 - The platform documentation states that a resident reasoning step continues to own subsequent messages without rerunning upstream input gates, and that some digressions during an unfinished gather are queued rather than interrupting it. These documented behaviors must be accounted for before extending the prototype to rewards clarifications and protected OTP input; they do not establish that a safe universal interrupt is available. See [FLOW](https://docs.kore.ai/agent-platform/abl/reference/flow) and [flow digressions](https://docs.kore.ai/agent-platform/abl/how-to/handle-flow-digressions).
 
 ---

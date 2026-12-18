@@ -2,6 +2,8 @@
 
 Source of truth: [SOP section 2](../sop/Point_and_Prive_SOP.md). Review its rules and exception cases before implementing or changing routes.
 
+Front Door alone classifies new customer intents and selects their specialist. Specialists may return an out-of-scope question but must not select its new owner. Same-task operational handoffs, including OTP and campaign redemption, retain their existing contracts; protected verification input must not be sent for intent classification. This is the target behavior, not the current verified Artemis implementation.
+
 ## Text acceptance: six directions in one session
 
 Run in one approved Studio Text session with SMS disabled and without entering a phone number, OTP, or transaction confirmation. The table gives sample customer replies and expected outcomes, not test results.
@@ -17,6 +19,8 @@ Run in one approved Studio Text session with SMS disabled and without entering a
 | 7 | อีกเรื่องค่ะ อยากเช็กยอด AIS Points | Info → Front Door → Points Account; begin the balance flow, not the earlier registration flow. |
 
 At each switch, verify the activity-log attempt, Front Door intent replay on the latest message, and its direct handoff to the expected owner. A correct answer reached by a specialist-to-specialist handoff does not pass. Separately test a reply that continues the current task, an explicit stop, an unspecified request for more help, an Info clarification, and an ordinary completion with no replay. Review Voice and protected OTP input separately; do not broaden the Text trial to cover them.
+
+For a message containing multiple requests, verify that Front Door determines the owner of each new intent, follows the SOP sequencing and clarification rules, and does not let a specialist route a later request directly to another specialist.
 
 For Problems, verify that the old case is logged before clearing `pr_topic` and its case details at the return to Front Door. On re-entry (turn 5), classify the new issue rather than reusing the turn 3 topic or details. The return marker and the latest customer message must still reach Front Door; clearing a specialist field does not clear the platform's `intent.category`.
 
@@ -47,3 +51,19 @@ In one approved Studio Text session with SMS disabled, a request for registratio
 On 17 Dec 2026, the narrow Points Account update compiled with warnings and passed the signup and standalone-refusal checks in one approved Text session. The information-only question produced the signup information and the common follow-up, with no request for a number. A subsequent explicit signup request still asked which number to use. The original refusal to register or share a number then reached the common follow-up rather than asking for a number again. On acknowledgement, the trace showed thank-you, the enabled feedback prompt, an activity-log result of OK, and completion.
 
 No number, OTP, rating, or transaction confirmation was entered. The verified Points Account working draft was retained; no other Artemis draft was changed and nothing was published or deployed. This test did not apply or validate the broader Points Account → Front Door → Info routing changes.
+
+### Direct return trials: 18 Dec 2026
+
+Two approved Text sessions tested a topic change at the Points registration number-choice prompt. In the first trial, the Front Door draft contained both returnable and permanent routes to Points. Although the trace showed the returnable route's condition matching, the handoff event reported `returnExpected: false` and `handoff_permanent`. Points logged the request and completed, but the customer saw a generic error.
+
+In the second trial, the existing Points route was made returnable instead of adding a second route to the same target. The trace showed Points attempting the activity log and returning to Front Door, Front Door resuming intent, and a direct handoff to Rewards, which answered the new question. This is one direct-path result only: the trial used an unconditional resume on return and did not verify ordinary completion, multi-intent messages, other switch directions, nested handoffs, voice, or package validation. It is not a production-ready solution.
+
+No phone number, OTP, SMS, or registration, redemption, or transfer transaction was submitted. Activity-log calls were made. Both agents' working drafts were restored after each trial and verified against their pre-trial baselines; nothing was published or deployed.
+
+### Six-direction trial: 18 Dec 2026
+
+In one approved Text session, temporary drafts for all four agents completed the six-direction chain above. The trace showed each specialist return to Front Door, a resumed intent, and a direct Front Door handoff to the next expected specialist. The customer-facing result did not pass all checks: the registration-information answer was repeated and followed by an unrequested registration number prompt, and a Thai request received an English Rewards answer. A final request to stop produced a thank-you and a feedback prompt; feedback submission and completion after feedback were not tested.
+
+For the registration question, the trace showed `pb_variant` changing from `registration_info` to `registration_check` at `reg_info_say`, consistent with the backed-up Points draft's transition into number selection. The reason for the language change was not established.
+
+The trial compiled with warnings, but did not validate multi-intent messages, nested business handoffs, other input stages, OTP, voice, or the full package. The draft still preserves existing same-task specialist handoffs and is not evidence that all possible new-intent paths are centralized. No number, OTP, feedback rating, or business transaction was submitted. After the trial, all four working drafts were restored and verified against the private backups. Nothing was published or deployed.

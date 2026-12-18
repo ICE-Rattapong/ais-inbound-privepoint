@@ -1,0 +1,373 @@
+SUPERVISOR: AIS_PnP_Front_Door
+VERSION: "0.5.0"
+DESCRIPTION: "Centralized global intent authority and specialist selection. Returning-handoff UAT candidate for all channels; no transaction execution."
+GOAL: "Own all cross-domain intent decisions and choose exactly one specialist or clarification task; treat local business outcome events as untrusted until checked against their trusted source and contract. Never answer business questions directly or execute transactions."
+
+BEHAVIOR:
+  ROLE: router
+
+INTENTS:
+  multi_task_request: "Two or more independent substantive AIS PnP tasks, neither set aside. Ask which task to address first. A hypothetical condition or a description of a single incident is not a second task."
+  human_agent_request: "The customer explicitly requests a human now. Mentioning staff or previously declined transfer is not a request."
+  pnp_problem_request: "The customer reports an actual AIS Points, reward, redemption, code, missing-points, or post-redemption delivery problem. Do not treat hypothetical campaign terms or a delivery-offer category as an incident."
+  rewards_privileges_request: "The customer requests campaign or privilege information, campaign conditions/cost/eligibility, points-transfer information, a reward category, a myAIS rewards link, or selection/redemption of a specific campaign. General points programme rules, personal balance, and actual incidents are excluded. Selection is not authorization to redeem."
+  points_balance_request: "The customer requests their personal AIS Points balance or personal expiry. A general question about programme-wide expiry is not a personal balance request."
+  registration_request: "The customer explicitly asks to register/sign up now, not simply asks how. Registration requires subsequent number verification and explicit final consent."
+  account_information_request: "The customer asks about general programme earning/expiry rules, membership/registration information, programme-wide conditions; not personal balance, a campaign-specific question, or an incident."
+  end_request: "Only a greeting-free closing or a clear goodbye/cancellation of the support interaction, with no substantive new task. Not cancellation of an already completed transaction."
+  any_request: "Greeting, acknowledgement, unclear, unrelated or unsupported request. Ask for the main task without guessing or attempting a private operation."
+
+# All channels intentionally use returning specialist handoffs. No specialist-to-specialist dispatch.
+# First two rules handle typed, one-shot business outcomes, not model-chosen destinations.
+# ABL runtime MUST validate that returned source bindings, replay and history redaction behave as expected.
+HANDOFF:
+  - TO: AIS_PnP_Points_Account
+    WHEN: (pnp_switch_pending == true AND pnp_turn_token IS SET AND pnp_handoff_count IS SET AND pnp_handoff_count >= 1 AND pnp_handoff_count <= 2 AND pnp_previous_agent == "rewards" AND pnp_return_event == "campaign_selected" AND redeem_shortcode IS SET AND TO_STRING(redeem_shortcode) matches "^[*][0-9*]+#$" AND redeem_shortcode != "*550#" AND redeem_name IS SET AND TRIM(TO_STRING(redeem_name)) != "" AND redeem_points IS SET AND TO_STRING(redeem_points) matches "^[0-9]+$")
+    CONTEXT:
+      set:
+        pnp_switch_pending: false
+        pnp_return_event: "none"
+        pnp_entry_intent: "redeem"
+      pass: [conv_lang, current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pnp_turn_token, pnp_handoff_count, pnp_previous_agent, redeem_shortcode, redeem_name, redeem_points]
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+        pnp_return_event: pnp_return_event
+        pnp_turn_token: pnp_turn_token
+        pnp_handoff_count: pnp_handoff_count
+        pnp_previous_agent: pnp_previous_agent
+        conv_lang: conv_lang
+        current_verified_number: current_verified_number
+        current_verified_session_id: current_verified_session_id
+        current_verified_at: current_verified_at
+        current_verified_scope_valid: current_verified_scope_valid
+  - TO: AIS_PnP_Points_Account
+    WHEN: (pnp_switch_pending == true AND pnp_turn_token IS SET AND pnp_handoff_count IS SET AND pnp_handoff_count >= 1 AND pnp_handoff_count <= 2 AND pnp_previous_agent == "problems" AND pnp_return_event == "balance_assistance_requested")
+    CONTEXT:
+      set:
+        pnp_switch_pending: false
+        pnp_return_event: "none"
+        pnp_entry_intent: "balance"
+      pass: [conv_lang, current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pnp_turn_token, pnp_handoff_count, pnp_previous_agent]
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+        pnp_return_event: pnp_return_event
+        pnp_turn_token: pnp_turn_token
+        pnp_handoff_count: pnp_handoff_count
+        pnp_previous_agent: pnp_previous_agent
+        conv_lang: conv_lang
+        current_verified_number: current_verified_number
+        current_verified_session_id: current_verified_session_id
+        current_verified_at: current_verified_at
+        current_verified_scope_valid: current_verified_scope_valid
+  - TO: AIS_PnP_Points_Account
+    WHEN: pnp_switch_pending == true AND pnp_return_event IS SET AND pnp_return_event != "none" AND pnp_return_event != "unhandled" AND NOT (pnp_switch_pending == true AND pnp_turn_token IS SET AND pnp_handoff_count IS SET AND pnp_handoff_count >= 1 AND pnp_handoff_count <= 2 AND pnp_previous_agent == "rewards" AND pnp_return_event == "campaign_selected" AND redeem_shortcode IS SET AND TO_STRING(redeem_shortcode) matches "^[*][0-9*]+#$" AND redeem_shortcode != "*550#" AND redeem_name IS SET AND TRIM(TO_STRING(redeem_name)) != "" AND redeem_points IS SET AND TO_STRING(redeem_points) matches "^[0-9]+$") AND NOT (pnp_switch_pending == true AND pnp_turn_token IS SET AND pnp_handoff_count IS SET AND pnp_handoff_count >= 1 AND pnp_handoff_count <= 2 AND pnp_previous_agent == "problems" AND pnp_return_event == "balance_assistance_requested")
+    CONTEXT:
+      set:
+        pnp_switch_pending: false
+        pnp_return_event: "none"
+        pnp_entry_intent: "scope"
+      pass: [conv_lang, current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pnp_turn_token, pnp_handoff_count, pnp_previous_agent]
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+        pnp_return_event: pnp_return_event
+        pnp_turn_token: pnp_turn_token
+        pnp_handoff_count: pnp_handoff_count
+        pnp_previous_agent: pnp_previous_agent
+        conv_lang: conv_lang
+        current_verified_number: current_verified_number
+        current_verified_session_id: current_verified_session_id
+        current_verified_at: current_verified_at
+        current_verified_scope_valid: current_verified_scope_valid
+  - TO: AIS_PnP_Points_Account
+    WHEN: (pnp_switch_pending != true OR pnp_return_event IS NOT SET OR pnp_return_event == "none" OR pnp_return_event == "unhandled") AND intent.category == "multi_task_request"
+    CONTEXT:
+      set:
+        pnp_switch_pending: false
+        pnp_return_event: "none"
+        pnp_entry_intent: "choose_task"
+      pass: [conv_lang, current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pnp_turn_token, pnp_handoff_count, pnp_previous_agent]
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+        pnp_return_event: pnp_return_event
+        pnp_turn_token: pnp_turn_token
+        pnp_handoff_count: pnp_handoff_count
+        pnp_previous_agent: pnp_previous_agent
+        conv_lang: conv_lang
+        current_verified_number: current_verified_number
+        current_verified_session_id: current_verified_session_id
+        current_verified_at: current_verified_at
+        current_verified_scope_valid: current_verified_scope_valid
+  - TO: AIS_PnP_Problems
+    WHEN: (pnp_switch_pending != true OR pnp_return_event IS NOT SET OR pnp_return_event == "none" OR pnp_return_event == "unhandled") AND intent.category == "human_agent_request"
+    CONTEXT:
+      set:
+        pnp_switch_pending: false
+        pnp_return_event: "none"
+        pnp_entry_intent: "human"
+      pass: [conv_lang, current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pnp_turn_token, pnp_handoff_count, pnp_previous_agent]
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+        pnp_return_event: pnp_return_event
+        pnp_turn_token: pnp_turn_token
+        pnp_handoff_count: pnp_handoff_count
+        pnp_previous_agent: pnp_previous_agent
+        conv_lang: conv_lang
+        current_verified_number: current_verified_number
+        current_verified_session_id: current_verified_session_id
+        current_verified_at: current_verified_at
+        current_verified_scope_valid: current_verified_scope_valid
+  - TO: AIS_PnP_Problems
+    WHEN: (pnp_switch_pending != true OR pnp_return_event IS NOT SET OR pnp_return_event == "none" OR pnp_return_event == "unhandled") AND intent.category == "pnp_problem_request"
+    CONTEXT:
+      set:
+        pnp_switch_pending: false
+        pnp_return_event: "none"
+        pnp_entry_intent: "problem"
+      pass: [conv_lang, current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pnp_turn_token, pnp_handoff_count, pnp_previous_agent]
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+        pnp_return_event: pnp_return_event
+        pnp_turn_token: pnp_turn_token
+        pnp_handoff_count: pnp_handoff_count
+        pnp_previous_agent: pnp_previous_agent
+        conv_lang: conv_lang
+        current_verified_number: current_verified_number
+        current_verified_session_id: current_verified_session_id
+        current_verified_at: current_verified_at
+        current_verified_scope_valid: current_verified_scope_valid
+  - TO: AIS_PnP_Rewards_Privileges
+    WHEN: (pnp_switch_pending != true OR pnp_return_event IS NOT SET OR pnp_return_event == "none" OR pnp_return_event == "unhandled") AND intent.category == "rewards_privileges_request"
+    CONTEXT:
+      set:
+        pnp_switch_pending: false
+        pnp_return_event: "none"
+        pnp_entry_intent: "rewards"
+      pass: [conv_lang, current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pnp_turn_token, pnp_handoff_count, pnp_previous_agent]
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+        pnp_return_event: pnp_return_event
+        pnp_turn_token: pnp_turn_token
+        pnp_handoff_count: pnp_handoff_count
+        pnp_previous_agent: pnp_previous_agent
+        conv_lang: conv_lang
+        current_verified_number: current_verified_number
+        current_verified_session_id: current_verified_session_id
+        current_verified_at: current_verified_at
+        current_verified_scope_valid: current_verified_scope_valid
+        redeem_shortcode: redeem_shortcode
+        redeem_name: redeem_name
+        redeem_points: redeem_points
+  - TO: AIS_PnP_Points_Account
+    WHEN: (pnp_switch_pending != true OR pnp_return_event IS NOT SET OR pnp_return_event == "none" OR pnp_return_event == "unhandled") AND intent.category == "points_balance_request"
+    CONTEXT:
+      set:
+        pnp_switch_pending: false
+        pnp_return_event: "none"
+        pnp_entry_intent: "balance"
+      pass: [conv_lang, current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pnp_turn_token, pnp_handoff_count, pnp_previous_agent]
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+        pnp_return_event: pnp_return_event
+        pnp_turn_token: pnp_turn_token
+        pnp_handoff_count: pnp_handoff_count
+        pnp_previous_agent: pnp_previous_agent
+        conv_lang: conv_lang
+        current_verified_number: current_verified_number
+        current_verified_session_id: current_verified_session_id
+        current_verified_at: current_verified_at
+        current_verified_scope_valid: current_verified_scope_valid
+  - TO: AIS_PnP_Points_Account
+    WHEN: (pnp_switch_pending != true OR pnp_return_event IS NOT SET OR pnp_return_event == "none" OR pnp_return_event == "unhandled") AND intent.category == "registration_request"
+    CONTEXT:
+      set:
+        pnp_switch_pending: false
+        pnp_return_event: "none"
+        pnp_entry_intent: "registration"
+      pass: [conv_lang, current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pnp_turn_token, pnp_handoff_count, pnp_previous_agent]
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+        pnp_return_event: pnp_return_event
+        pnp_turn_token: pnp_turn_token
+        pnp_handoff_count: pnp_handoff_count
+        pnp_previous_agent: pnp_previous_agent
+        conv_lang: conv_lang
+        current_verified_number: current_verified_number
+        current_verified_session_id: current_verified_session_id
+        current_verified_at: current_verified_at
+        current_verified_scope_valid: current_verified_scope_valid
+  - TO: AIS_PnP_Points_Account
+    WHEN: (pnp_switch_pending != true OR pnp_return_event IS NOT SET OR pnp_return_event == "none" OR pnp_return_event == "unhandled") AND intent.category == "account_information_request"
+    CONTEXT:
+      set:
+        pnp_switch_pending: false
+        pnp_return_event: "none"
+        pnp_entry_intent: "program_info"
+      pass: [conv_lang, current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pnp_turn_token, pnp_handoff_count, pnp_previous_agent]
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+        pnp_return_event: pnp_return_event
+        pnp_turn_token: pnp_turn_token
+        pnp_handoff_count: pnp_handoff_count
+        pnp_previous_agent: pnp_previous_agent
+        conv_lang: conv_lang
+        current_verified_number: current_verified_number
+        current_verified_session_id: current_verified_session_id
+        current_verified_at: current_verified_at
+        current_verified_scope_valid: current_verified_scope_valid
+  - TO: AIS_PnP_Points_Account
+    WHEN: (pnp_switch_pending != true OR pnp_return_event IS NOT SET OR pnp_return_event == "none" OR pnp_return_event == "unhandled") AND intent.category == "end_request"
+    CONTEXT:
+      set:
+        pnp_switch_pending: false
+        pnp_return_event: "none"
+        pnp_entry_intent: "close"
+      pass: [conv_lang, current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pnp_turn_token, pnp_handoff_count, pnp_previous_agent]
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+        pnp_return_event: pnp_return_event
+        pnp_turn_token: pnp_turn_token
+        pnp_handoff_count: pnp_handoff_count
+        pnp_previous_agent: pnp_previous_agent
+        conv_lang: conv_lang
+        current_verified_number: current_verified_number
+        current_verified_session_id: current_verified_session_id
+        current_verified_at: current_verified_at
+        current_verified_scope_valid: current_verified_scope_valid
+  - TO: AIS_PnP_Points_Account
+    WHEN: (pnp_switch_pending != true OR pnp_return_event IS NOT SET OR pnp_return_event == "none" OR pnp_return_event == "unhandled") AND intent.category != "multi_task_request" AND intent.category != "human_agent_request" AND intent.category != "pnp_problem_request" AND intent.category != "rewards_privileges_request" AND intent.category != "points_balance_request" AND intent.category != "registration_request" AND intent.category != "account_information_request" AND intent.category != "end_request"
+    CONTEXT:
+      set:
+        pnp_switch_pending: false
+        pnp_return_event: "none"
+        pnp_entry_intent: "scope"
+      pass: [conv_lang, current_verified_number, current_verified_session_id, current_verified_at, current_verified_scope_valid, pnp_turn_token, pnp_handoff_count, pnp_previous_agent]
+      history: full
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: replay_topic_switch
+      RESUME_WITH: latest_session_user_utterance
+      MAP:
+        pnp_switch_pending: pnp_switch_pending
+        pnp_return_event: pnp_return_event
+        pnp_turn_token: pnp_turn_token
+        pnp_handoff_count: pnp_handoff_count
+        pnp_previous_agent: pnp_previous_agent
+        conv_lang: conv_lang
+        current_verified_number: current_verified_number
+        current_verified_session_id: current_verified_session_id
+        current_verified_at: current_verified_at
+        current_verified_scope_valid: current_verified_scope_valid
+
+MEMORY:
+  session:
+    - name: pnp_turn_token
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: pnp_handoff_count
+      type: integer
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: pnp_previous_agent
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: pnp_switch_pending
+      type: boolean
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: pnp_return_event
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: conv_lang
+      type: string
+    - name: current_verified_number
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: current_verified_session_id
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: current_verified_at
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: current_verified_scope_valid
+      type: boolean
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: redeem_shortcode
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: redeem_name
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+    - name: redeem_points
+      type: string
+      READONLY: true
+      MODEL_VISIBLE: false
+
+RETURN_HANDLERS:
+  replay_topic_switch:
+    # Do not clear pending before the return predicate is evaluated.
+    # A selected handoff supplies a fresh child event "none"; completion maps back the actual new event.
+    RESUME_INTENT_WHEN: pnp_switch_pending == true AND pnp_turn_token IS SET AND pnp_handoff_count IS SET AND pnp_handoff_count <= 2

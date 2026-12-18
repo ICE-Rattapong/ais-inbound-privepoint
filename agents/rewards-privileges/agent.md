@@ -2,6 +2,8 @@
 
 Status: v0.2.0 working draft, updated and compiled in Artemis with warnings, not published or deployed. Points-transfer clarification remains broken. Source: [Point and Privilege SOP](../sop/Point_and_Prive_SOP.md), sections 6, 8, 9 and 11.
 
+On 2026-12-18, the local prototype was adjusted for shared language and wording guidance, distinguishable campaign choices and follow-up selections. Its prompt instructs the model to save displayed choices and uniquely match a refreshed campaign before using a selection; the compiler reports no visible population source for the new field. These changes have not been updated to Artemis or runtime-tested; see the [acceptance cases](tests/lucky_draw_language_and_choices.md). Shared rules are in [SOP section 1.1](../sop/Point_and_Prive_SOP.md#11-common-customer-facing-language-and-wording); they have not been applied to all agents.
+
 The local ABL has been synchronized with the current Artemis draft, including the newer SMS handling. The common return-to-Front-Door flow remains unverified. An earlier update to hand membership, eligibility, business-condition and T&C questions to Points Account was compiled but not verified in the existing Studio session.
 
 ABL: [AIS_PnP_Rewards_Privileges.agent.abl](abl/workflows/AIS_PnP_Rewards_Privileges.agent.abl).
