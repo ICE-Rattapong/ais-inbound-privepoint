@@ -1,5 +1,5 @@
 AGENT: AIS_PnP_Rewards_Privileges
-VERSION: "0.2.0"
+VERSION: "0.1.0"
 DESCRIPTION: "AIS PnP rewards and privileges agent: campaign and product information, programme rules and points transfer in Thai or English. Live campaigns for AIS Package, Premium Delivery, Entertainment, Food Delivery and Lucky Draw come from getCampaignListLegacyApi; other topics and myAIS deeplinks come from the information knowledge base. Campaign redemption is handed to AIS_PnP_Points_Account for verification and confirmation."
 NLU:
   languages: ["th", "en"]
