@@ -86,7 +86,7 @@ Provide accurate, grounded answers about AIS Points programme rules, earning mec
   - `any other text` → treat as a **New question** and route back to `AIS_PnP_Front_Door`.
 - **4.3 Optional SMS (`srps_px__createsmsindividual`):**
   - Only send if the customer explicitly requested an SMS link for T&C/details (or if configured for the specific T&C sub-topic) **and** a valid 10-digit AIS mobile number (`verified_msisdn` or confirmed number) is available in session context.
-  - Parameters: sender `"AIS"`, ServiceNumber `IVR_Normal`.
+  - Parameters: sender `"AIS"`, ServiceNumber `AgenticAI_Normal`.
 - **4.4 Write the activity log (`im_px_pointpriv__createexternalactivitylogrequest`):**
   - Record the UC101 interaction once per attempt after the customer responds to "anything else?" (or upon explicit handoff/exit).
   - Payload fields: channel (`chat` or `IVR`), masked number (if available in session, otherwise omit/null per schema), outcome (`info_provided` or `no_info_found`), transaction type (`UC101`), and status.

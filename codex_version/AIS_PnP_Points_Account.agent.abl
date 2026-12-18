@@ -1185,7 +1185,7 @@ FLOW:
 
   feedback_survey:
     REASONING: false
-    RESPOND: "{{#if lang_th}}รบกวนประเมินการให้บริการ AIS Points ค่ะ{{/if}}{{#if lang_en}}Please rate your AIS Points support experience.{{/if}}"
+    # RESPOND: "{{#if lang_th}}รบกวนประเมินการให้บริการ AIS Points ค่ะ{{/if}}{{#if lang_en}}Please rate your AIS Points support experience.{{/if}}"
     RICH_CONTENT:
       FEEDBACK:
         FEEDBACK_TEMPLATE: "Survey_template"

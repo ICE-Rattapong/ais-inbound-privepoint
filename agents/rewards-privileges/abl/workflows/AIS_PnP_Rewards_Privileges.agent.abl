@@ -604,7 +604,7 @@ FLOW:
       rw_sms_content = REPLACE(IF(conv_lang == "en", "View AIS Points reward details and conditions in myAIS: XLINKX", "ดูรายละเอียดและเงื่อนไขสิทธิ์ AIS Points ในแอป myAIS: XLINKX"), "XLINKX", rw_sms_link)
     CALL: srps_px__createsmsindividual
       WITH:
-        characteristic: [{"value":"IVR_Normal","name":"ServiceNumber","valueType":"string"}]
+        characteristic: [{"value":"AgenticAI_Normal","name":"ServiceNumber","valueType":"string"}]
         TORO_notificationType: "individual"
         receiver: [{"phoneNumber": rw_sms_phone}]
         subject: "SMS notification"
@@ -639,7 +639,7 @@ FLOW:
 
   feedback_survey:
     REASONING: false
-    RESPOND: "{{#if rw_th}}รบกวนประเมินการให้บริการ AIS Points ค่ะ{{/if}}{{#if rw_en}}Please rate your AIS Points support experience.{{/if}}"
+    # RESPOND: "{{#if rw_th}}รบกวนประเมินการให้บริการ AIS Points ค่ะ{{/if}}{{#if rw_en}}Please rate your AIS Points support experience.{{/if}}"
     RICH_CONTENT:
       FEEDBACK:
         FEEDBACK_TEMPLATE: "Survey_template"
